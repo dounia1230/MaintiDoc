@@ -151,3 +151,12 @@ def test_persistance_apres_reouverture(tmp_path, monkeypatch):
         )
     finally:
         second.close()
+
+
+def test_documents_et_vecteurs_de_la_version_active(client):
+    index = vector_store.IndexQdrant("vecteurs", 3)
+    index.ajouter([noeud(), noeud(version="v2", page=5)])
+    vector_store.publier_index("v1", {"passages": 1})
+    ((document, vecteur),) = index.documents_et_vecteurs()
+    assert document.metadata["version"] == "v1"
+    assert vecteur == pytest.approx([1.0, 0.0, 0.0])

@@ -154,7 +154,7 @@ class IndexQdrant:
             page_content=point.payload["text"], metadata=point.payload["metadata"]
         )
 
-    def _parcourir_points(self, version, criteres, payload):
+    def _parcourir_points(self, version, criteres, payload, vecteurs=False):
         offset = None
         filtres = self.filtres(version, criteres)
         while True:
@@ -164,7 +164,7 @@ class IndexQdrant:
                 limit=256,
                 offset=offset,
                 with_payload=payload,
-                with_vectors=False,
+                with_vectors=vecteurs,
             )
             yield from points
             if offset is None:
@@ -174,6 +174,15 @@ class IndexQdrant:
         return [
             self.document(point)
             for point in self._parcourir_points(version, criteres, payload=True)
+        ]
+
+    def documents_et_vecteurs(self, version=None):
+        """Documents de la version active avec leur vecteur, pour comparer les passages."""
+        return [
+            (self.document(point), list(point.vector))
+            for point in self._parcourir_points(
+                version, None, payload=True, vecteurs=True
+            )
         ]
 
     def sources(self, version):

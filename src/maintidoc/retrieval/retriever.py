@@ -37,6 +37,34 @@ def mots(texte):
     return snowballstemmer.stemmer("french").stemWords(termes)
 
 
+def scores_bm25(
+    requete: set[str], termes: list[Counter], titres: list[set[str]]
+) -> list[float]:
+    """BM25 : les mots rares, comme un code d'erreur, pèsent plus que « papier ».
+
+    Un mot de la requête présent dans les premières lignes (le titre) ajoute un bonus.
+    """
+    frequences = Counter(mot for termes_doc in termes for mot in termes_doc)
+    moyenne = sum(sum(termes_doc.values()) for termes_doc in termes) / len(termes) or 1
+    scores = []
+    for termes_doc, titre in zip(termes, titres):
+        longueur = sum(termes_doc.values())
+        score = sum(
+            math.log(
+                1 + (len(termes) - frequences[mot] + 0.5) / (frequences[mot] + 0.5)
+            )
+            * (
+                (termes_doc[mot] * 2.5)
+                / (termes_doc[mot] + 1.5 * (0.25 + 0.75 * longueur / moyenne))
+                + (mot in titre)
+            )
+            for mot in requete
+            if termes_doc[mot]
+        )
+        scores.append(score)
+    return scores
+
+
 def rechercher_passages(base, question, reformulation=""):
     contenu = base.documents()
     pages_indexees = {}
@@ -76,27 +104,11 @@ def rechercher_passages(base, question, reformulation=""):
         embeddings().get_query_embedding(question), sources=sources
     )
 
-    # BM25 : les mots rares, comme un code d'erreur, pèsent plus que « papier ».
     termes = [Counter(mots(doc.page_content)) for doc in documents]
-    frequences = Counter(mot for termes_doc in termes for mot in termes_doc)
-    moyenne = sum(sum(termes_doc.values()) for termes_doc in termes) / len(termes) or 1
-    scores = []
-    for doc, termes_doc in zip(documents, termes):
-        longueur = sum(termes_doc.values())
-        titre = set(mots("\n".join(doc.page_content.splitlines()[:5])))
-        score = sum(
-            math.log(
-                1 + (len(documents) - frequences[mot] + 0.5) / (frequences[mot] + 0.5)
-            )
-            * (
-                (termes_doc[mot] * 2.5)
-                / (termes_doc[mot] + 1.5 * (0.25 + 0.75 * longueur / moyenne))
-                + (mot in titre)
-            )
-            for mot in requete
-            if termes_doc[mot]
-        )
-        scores.append(score)
+    titres = [
+        set(mots("\n".join(doc.page_content.splitlines()[:5]))) for doc in documents
+    ]
+    scores = scores_bm25(requete, termes, titres)
     lexicaux = [
         documents[i]
         for i in sorted(range(len(documents)), key=lambda i: -scores[i])[:3]
