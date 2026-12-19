@@ -156,7 +156,7 @@ flowchart TD
 | --- | --- | --- |
 | Clients | Streamlit avec connexion par clé, questions, import de manuels (chefs d'équipe et administrateurs) et carte de brouillon de ticket à approuver ; client terminal avec recherche par photo | Bot Telegram ou Discord |
 | API et sécurité | API FastAPI : questions, approbation des brouillons, imports de manuels et de photos, indexation et état des services ; validation des fichiers ; comptes locaux en SQLite à clé hachée, rôles technicien, chef d'équipe et administrateur, sites ; jetons HMAC d'identité et d'approbation ; recherche filtrée selon les droits documentaires du rôle | Authentification JWT/OAuth, comptes de messagerie associés |
-| Ingestion | PyMuPDF/LlamaIndex, texte, tableaux, figures, pages et versions ; métadonnées `famille`, `equipment_id`, `version_document` et `droits_acces` lues dans `data/documents/manifest.csv` | OCR local pour les PDF scannés |
+| Ingestion | PyMuPDF/LlamaIndex, texte, tableaux, figures, pages et versions ; métadonnées `famille`, `equipment_id`, `version_document` et `droits_acces` lues dans `data/documents/manifest.csv` ; OCR local (Tesseract fra+eng) des pages scannées | Mise en page fine des scans (colonnes, tableaux scannés) |
 | Orchestration | Routage LangGraph vers les agents documentaire, garantie et maintenance ; interruption et reprise pour l'approbation humaine | Gestion de conversation, planification et clarifications |
 | Vérification | Références documentaires conservées ; Pydantic utilisé pour le routage | Validation structurée des réponses, contrôle des références, incertitudes et demandes de clarification |
 | RAG multimodal | BGE-M3, BM25 français, Qdrant, descriptions VLM et similarité image-image CLIP | CLIP texte-image multilingue, filtres de permissions, fusion RRF et reranker adapté |
@@ -310,8 +310,20 @@ Sous Windows et Linux, `uv sync` installe PyTorch avec CUDA 13.2 (index `pytorch
 | `QDRANT_PREFIX` | `maintidoc`, espace de noms des collections |
 | `MCP_URL` | `http://127.0.0.1:24001/mcp` |
 | `MAINTENANCE_MCP_URL` | `http://127.0.0.1:24002/mcp`, serveur MCP de maintenance |
-| `MAINTIDOC_SECRET` | Secret HMAC partagé par l'API et le serveur de maintenance, 32 caractères au moins ; jamais commité |
+| `MAINTIDOC_SECRET` | Secret HMAC partagé par l'API et les serveurs MCP, 32 caractères au moins ; jamais commité |
+| `OCR_TESSDATA` | Dossier des fichiers de langue Tesseract ; vide : `data/modeles/tessdata` |
+| `OCR_LANGUES` / `OCR_DPI` | `fra+eng` / `300`, OCR des pages scannées |
 | `API_URL` | `http://127.0.0.1:8010`, adresse de l'API pour Streamlit et `maintidoc-api` |
+
+### OCR des PDF scannés
+
+Une page dont la couche texte compte moins de 20 caractères est lue par OCR, localement : PyMuPDF embarque Tesseract, il suffit de lui fournir les fichiers de langue (licence Apache-2.0). Le texte reconnu porte la métadonnée `ocr: true`. Sans ces fichiers, l'ingestion continue et signale « OCR ignoré ».
+
+```powershell
+New-Item -ItemType Directory -Force data/modeles/tessdata
+Invoke-WebRequest https://github.com/tesseract-ocr/tessdata/raw/main/fra.traineddata -OutFile data/modeles/tessdata/fra.traineddata
+Invoke-WebRequest https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata -OutFile data/modeles/tessdata/eng.traineddata
+```
 
 Le modèle de chat doit prendre en charge les outils et les sorties JSON. Le modèle de vision doit accepter les images. Tout changement de modèle ou de dimension exige une nouvelle ingestion. Les dépendances Python exactes sont conservées dans `uv.lock`.
 

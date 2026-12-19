@@ -26,6 +26,9 @@ MAINTENANCE_MCP_URL = os.getenv("MAINTENANCE_MCP_URL", "http://127.0.0.1:24002/m
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8010")
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
 LONGUEUR_MAX_QUESTION = 2000
+# OCR local des pages scannées : Tesseract intégré à PyMuPDF, langues séparées par +.
+OCR_LANGUES = os.getenv("OCR_LANGUES", "fra+eng")
+OCR_DPI = int(os.getenv("OCR_DPI", "300"))
 
 DOSSIERS = {
     "documents": "documents",
@@ -40,3 +43,9 @@ DOSSIERS = {
 def dossier(nom: str) -> Path:
     """Sous-dossier de données, calculé à l'appel pour suivre DATA (tests, conteneurs)."""
     return DATA / DOSSIERS[nom]
+
+
+def dossier_tessdata() -> Path:
+    """Fichiers de langue Tesseract (*.traineddata) : OCR_TESSDATA ou data/modeles/tessdata."""
+    chemin = os.getenv("OCR_TESSDATA")
+    return Path(chemin) if chemin else dossier("modeles") / "tessdata"

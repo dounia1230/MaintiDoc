@@ -74,6 +74,32 @@ def extraire_tableaux(page, metadata, nom_pdf):
     return tableaux, zones
 
 
+# En deçà, la page est considérée comme scannée : son texte vient de l'OCR.
+OCR_MIN_CARACTERES = 20
+
+
+def texte_ocr(page) -> str:
+    """Texte d'une page scannée, reconnu localement par Tesseract (OCR_LANGUES)."""
+    dossier = config.dossier_tessdata()
+    manquants = [
+        f"{langue}.traineddata"
+        for langue in config.OCR_LANGUES.split("+")
+        if not (dossier / f"{langue}.traineddata").is_file()
+    ]
+    if manquants:
+        raise FileNotFoundError(
+            f"OCR ignoré : {', '.join(manquants)} absent de {dossier}. "
+            "Les pages scannées restent sans texte."
+        )
+    texte = page.get_textpage_ocr(
+        language=config.OCR_LANGUES,
+        dpi=config.OCR_DPI,
+        full=True,
+        tessdata=str(dossier),
+    )
+    return page.get_text(textpage=texte).strip()
+
+
 def extraire_pdf(pdf: Path) -> list:
     # Le lecteur et les documents LlamaIndex conservent une entrée par page.
     pages = PyMuPDFReader().load_data(file_path=pdf)
@@ -81,12 +107,24 @@ def extraire_pdf(pdf: Path) -> list:
     dossier = config.dossier("figures") / f"{pdf.stem}_{empreinte}"
     dossier.mkdir(parents=True, exist_ok=True)
     documents, figures, tableaux = [], [], []
+    avertir = True
     with pymupdf.open(pdf) as manuel:
         for numero, page in enumerate(manuel, start=1):
             metadata = {"source": pdf.name, "page": numero, "type": "texte"}
             texte = pages[numero - 1].text.strip()
+            metadata_texte = metadata
+            if len(texte) < OCR_MIN_CARACTERES:
+                try:
+                    reconnu = texte_ocr(page)
+                except FileNotFoundError as erreur:
+                    if avertir:
+                        print(f"{pdf.name} : {erreur}", flush=True)
+                        avertir = False
+                    reconnu = ""
+                if len(reconnu) > len(texte):
+                    texte, metadata_texte = reconnu, {**metadata, "ocr": True}
             if texte:
-                documents.append(Document(text=texte, metadata=metadata))
+                documents.append(Document(text=texte, metadata=metadata_texte))
             tableaux_page, zones_tableaux = extraire_tableaux(page, metadata, pdf.name)
             tableaux.extend(tableaux_page)
             figures.extend(extraire_figures(page, metadata, dossier, zones_tableaux))
