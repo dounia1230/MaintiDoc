@@ -36,6 +36,7 @@ dependencies = [
 [project.scripts]
 maintidoc-index = "maintidoc.ingestion.pipeline:cli"
 maintidoc-mcp = "maintidoc.mcp.server:main"
+maintidoc-maintenance = "maintidoc.mcp.maintenance_serveur:main"
 maintidoc-api = "maintidoc.api.main:main"
 maintidoc-dataset = "maintidoc.training.cli:main"
 maintidoc-reranker = "maintidoc.training.cli:main_reranker"
