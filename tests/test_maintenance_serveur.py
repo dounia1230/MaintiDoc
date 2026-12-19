@@ -1,8 +1,9 @@
 """Serveur MCP de maintenance : outils publiés et identité signée exigée."""
 
 import asyncio
-import json
 import shutil
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -101,14 +102,16 @@ def test_creation_par_l_outil(base, secret):
 
 
 def test_droits_relus_dans_les_comptes(base, secret):
-    # La charge d'identité ne porte que l'identifiant : le rôle vient du fichier.
-    fichier = comptes.chemin_comptes()
-    fiches = json.loads(fichier.read_text(encoding="utf-8"))
-    fiches["tech.casa"]["role"] = "lecteur"
-    fichier.write_text(json.dumps(fiches), encoding="utf-8")
+    # La charge d'identité ne porte que l'identifiant : rôle et sites viennent de
+    # la base des comptes, relue à chaque appel.
+    with closing(sqlite3.connect(comptes.chemin_comptes())) as conn, conn:
+        conn.execute(
+            "UPDATE utilisateurs SET sites = 'RABAT' WHERE identifiant = ?",
+            ("tech.casa",),
+        )
     empreinte = empreinte_brouillon("IMP-CASA-01", "Titre", "Description")
     jeton = jeton_approbation("b1", "tech.casa", "IMP-CASA-01", empreinte)
-    with pytest.raises(ToolError, match="ne peut pas créer de ticket"):
+    with pytest.raises(ToolError, match="Accès refusé"):
         serveur.create_ticket(
             "IMP-CASA-01", "Titre", "Description", jeton, ctx("tech.casa")
         )

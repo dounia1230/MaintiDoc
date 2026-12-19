@@ -18,8 +18,9 @@ from maintidoc.agents.state import Etat
 from maintidoc.mcp import client
 from maintidoc.models.vlm import modele
 from maintidoc.security.jetons import empreinte_brouillon
+from maintidoc.security.roles import peut_creer_ticket
 
-MOTIF_EQUIPEMENT = re.compile(r"\b[A-Z]{3}-[A-Z]+-\d{2}\b", re.IGNORECASE)
+MOTIF_EQUIPEMENT = re.compile(r"\b(?:[A-Z]{3}-[A-Z]+-\d{2}|P-\d{3})\b", re.IGNORECASE)
 DUREE_BROUILLON = timedelta(minutes=15)
 INTERVENTIONS_AFFICHEES = 5
 TITRE_MIN, TITRE_MAX = 3, 120
@@ -37,7 +38,7 @@ LIGNE_BROUILLON = (
     "Un brouillon de ticket est proposé ci-dessous : il ne sera créé qu'après "
     "votre approbation."
 )
-LIGNE_LECTEUR = (
+LIGNE_SANS_DROIT_TICKET = (
     "Un ticket semble nécessaire, mais votre compte ne peut pas en créer : "
     "demandez à un technicien du site."
 )
@@ -186,8 +187,8 @@ async def analyser_demande(etat: Etat) -> dict:
                 "ouvert pour ce problème : aucun nouveau ticket n'est proposé."
             )
         elif analyse.ticket_necessaire:
-            if etat["utilisateur"]["role"] != "technicien":
-                parties.append(LIGNE_LECTEUR)
+            if not peut_creer_ticket(etat["utilisateur"]["role"]):
+                parties.append(LIGNE_SANS_DROIT_TICKET)
             elif _valide(analyse.titre, TITRE_MIN, TITRE_MAX) and _valide(
                 analyse.description, DESCRIPTION_MIN, DESCRIPTION_MAX
             ):

@@ -232,9 +232,9 @@ def test_vrai_transport_mcp_et_expiration_de_la_connexion(monkeypatch, expiratio
                 assert await client.indexer_manuels() == "Indexation de test terminée"
 
             def verifier_api():
-                # L'indexation est réservée aux techniciens connectés.
+                # L'indexation est réservée aux chefs d'équipe et administrateurs.
                 api_main.app.dependency_overrides[utilisateur_courant] = lambda: (
-                    Utilisateur("tech.casa", "technicien", ("CASA",))
+                    Utilisateur("chef.casa", "chef_equipe", ("CASA",))
                 )
                 try:
                     reponse = TestClient(api_main.app, base_url=config.API_URL).post(

@@ -5,7 +5,7 @@ __pycache__/
 .ruff_cache/
 .ipynb_checkpoints/
 /AGENTS.md
-/docs/
+/docs/superpowers/
 /Feuille de route du projet IA Générative Multi Modale et Agentique.pdf
 data/qdrant/
 data/documents/*.pdf

@@ -8,6 +8,7 @@ from PIL import Image
 
 from maintidoc.api import client as api
 from maintidoc.config import LONGUEUR_MAX_QUESTION
+from maintidoc.security.roles import peut_modifier_corpus
 
 SANS_COMPTE = (
     "Connectez-vous avec votre clé d'accès dans la barre latérale. "
@@ -137,9 +138,9 @@ def barre_compte():
         st.rerun()
 
 
-def barre_manuels(cle: str, technicien: bool):
+def barre_manuels(cle: str, gestion_corpus: bool):
     st.header("Manuels")
-    if technicien:
+    if gestion_corpus:
         fichier = st.file_uploader(
             "Ajouter un manuel PDF",
             type=["pdf"],
@@ -230,7 +231,7 @@ def main():
         barre_compte()
         compte = st.session_state.get("compte")
         if compte is not None:
-            barre_manuels(st.session_state["cle"], compte["role"] == "technicien")
+            barre_manuels(st.session_state["cle"], peut_modifier_corpus(compte["role"]))
 
     st.title("MAINTiDOC — Votre assistant de maintenance")
     st.write("Un problème avec votre appareil ? Trouvons la bonne réponse.")

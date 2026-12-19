@@ -23,9 +23,9 @@ HORS_LIGNE = (
 )
 COMPTES = {
     "cle-tech": {"identifiant": "tech.casa", "role": "technicien", "sites": ["CASA"]},
-    "cle-lecteur": {
-        "identifiant": "lecteur.casa",
-        "role": "lecteur",
+    "cle-chef": {
+        "identifiant": "chef.casa",
+        "role": "chef_equipe",
         "sites": ["CASA"],
     },
 }
@@ -167,9 +167,9 @@ def pdf_de_test():
 
 def test_question_texte_affiche_une_figure_du_manuel(interface):
     app, simule = interface
-    connecter(app)
+    connecter(app, "cle-chef")
     assert not app.exception
-    assert simule.cles == [] and simule.listes == ["cle-tech"]
+    assert simule.cles == [] and simule.listes == ["cle-chef"]
     assert not simule.questions  # Ouvrir l'interface n'appelle aucun modèle.
     assert app.sidebar.selectbox[0].label == "PDF indexés"
     assert app.sidebar.selectbox[0].proto.disabled
@@ -177,7 +177,7 @@ def test_question_texte_affiche_une_figure_du_manuel(interface):
     app.chat_input[0].set_value("Que signifie E02 ?").run()
     assert not app.exception
     assert simule.questions == ["Que signifie E02 ?"]
-    assert simule.cles == ["cle-tech"]
+    assert simule.cles == ["cle-chef"]
     assert not app.chat_message[0].image
     assert app.chat_message[-1].markdown[0].value == REPONSE
     assert app.session_state.messages[-1]["figures"][0]["legende"] == LEGENDE
@@ -220,7 +220,7 @@ def test_api_injoignable_affichee_sans_exception(interface):
 
 def test_import_pdf_indexation_et_erreur_recuperable(interface, monkeypatch):
     app, simule = interface
-    connecter(app)
+    connecter(app, "cle-chef")
     contenu = pdf_de_test()
     app.file_uploader[0].upload("manuel.pdf", contenu, "application/pdf").run()
     assert not simule.imports and not simule.indexations
@@ -250,7 +250,7 @@ def test_import_pdf_indexation_et_erreur_recuperable(interface, monkeypatch):
 
 def test_pdf_invalide_empeche_indexation(interface, monkeypatch):
     app, simule = interface
-    connecter(app)
+    connecter(app, "cle-chef")
 
     def refuser(nom, contenu, *, cle):
         raise api_client.ErreurAPI("Fichier invalide : PDF protégé ou sans page.")
@@ -281,7 +281,7 @@ def test_liste_indisponible_ne_bloque_pas_streamlit(interface, monkeypatch):
 
 def test_indexation_affiche_le_message_de_l_api(interface, monkeypatch):
     app, _ = interface
-    connecter(app)
+    connecter(app, "cle-chef")
 
     def echec(*, cle):
         raise api_client.ErreurAPI(
@@ -324,14 +324,14 @@ def test_mauvaise_cle_affiche_l_erreur(interface):
     assert simule.listes == []
 
 
-def test_lecteur_ne_voit_pas_l_import(interface):
+def test_technicien_ne_voit_pas_l_import(interface):
     app, _ = interface
-    connecter(app, "cle-lecteur")
+    connecter(app, "cle-tech")
     assert not app.exception
     assert not app.file_uploader
     assert "indexer" not in cles_boutons(app)
     assert app.sidebar.selectbox[0].label == "PDF indexés"
-    assert "Connecté : lecteur.casa (lecteur, CASA)" in [
+    assert "Connecté : tech.casa (technicien, CASA)" in [
         caption.value for caption in app.sidebar.caption
     ]
     assert not app.chat_input[0].proto.disabled

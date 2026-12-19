@@ -30,20 +30,20 @@ from maintidoc.mcp.client import indexer_manuels, message_erreur
 from maintidoc.retrieval.figures import figures_reponse, sources_reponse
 from maintidoc.retrieval.vector_store import manuels_indexes
 from maintidoc.security.identite import (
-    RESERVE_TECHNICIENS,
     Utilisateur,
-    technicien,
+    gestionnaire_corpus,
     utilisateur_courant,
 )
 from maintidoc.security.jetons import SecretAbsent, jeton_approbation
+from maintidoc.security.roles import peut_creer_ticket
 
 app = FastAPI(
     title="MAINTiDOC",
     description="Questions documentaires sourcées, imports de manuels et de photos.",
 )
 Identite = Annotated[Utilisateur, Depends(utilisateur_courant)]
-# Modifier le corpus partagé (import de PDF, indexation) est réservé aux techniciens.
-Technicien = Annotated[Utilisateur, Depends(technicien)]
+# Modifier le corpus partagé (import de PDF, indexation) : chef d'équipe ou admin.
+GestionnaireCorpus = Annotated[Utilisateur, Depends(gestionnaire_corpus)]
 
 # Un verrou par conversation : deux clics simultanés ne reprennent le fil qu'une fois.
 VERROUS: dict[str, asyncio.Lock] = {}
@@ -53,6 +53,7 @@ BROUILLON_INTROUVABLE = (
 AUTRE_COMPTE = "Ce brouillon appartient à un autre compte."
 BROUILLON_CHANGE = "Le brouillon a changé : vérifiez le contenu affiché et recommencez."
 BROUILLON_EXPIRE = "Brouillon expiré (15 minutes) : reposez la question."
+ROLE_SANS_TICKET = "Votre rôle ne permet pas de créer un ticket."
 
 ADRESSE = urlsplit(API_URL)
 HOTES_AUTORISES = sorted({"127.0.0.1", "localhost", ADRESSE.hostname or "127.0.0.1"})
@@ -201,8 +202,8 @@ async def approuver(
             raise HTTPException(status_code=409, detail=BROUILLON_CHANGE)
         decision = {"decision": "annuler"}
         if approbation.decision == "approuver":
-            if utilisateur.role != "technicien":
-                raise HTTPException(status_code=403, detail=RESERVE_TECHNICIENS)
+            if not peut_creer_ticket(utilisateur.role):
+                raise HTTPException(status_code=403, detail=ROLE_SANS_TICKET)
             if expire(brouillon):
                 raise HTTPException(status_code=410, detail=BROUILLON_EXPIRE)
             try:
@@ -237,7 +238,9 @@ def enregistrer(fichier: UploadFile, extensions: set[str], formats: str) -> Path
 
 
 @app.post("/documents", response_model=DocumentImporte, status_code=201)
-def importer_document(utilisateur: Technicien, fichier: Annotated[UploadFile, File()]):
+def importer_document(
+    utilisateur: GestionnaireCorpus, fichier: Annotated[UploadFile, File()]
+):
     return {"nom": enregistrer(fichier, {".pdf"}, "PDF").name}
 
 
@@ -258,7 +261,7 @@ def lister_documents(utilisateur: Identite):
 
 
 @app.post("/index", response_model=Message)
-async def indexer(utilisateur: Technicien):
+async def indexer(utilisateur: GestionnaireCorpus):
     try:
         return {"message": await indexer_manuels()}
     except Exception as erreur:

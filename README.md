@@ -14,7 +14,7 @@ Cette version reprend les fonctionnalités déjà réalisées dans [Agentic-AI-M
 - Orienter les demandes vers un agent documentaire ou un agent de garantie avec LangGraph.
 - Consulter un registre de garanties fictif, en lecture seule.
 - Piloter l'indexation et les questions documentaires via un serveur MCP Streamable HTTP.
-- Se connecter avec une clé de compte : rôles technicien et lecteur, droits par site.
+- Se connecter avec une clé de compte : rôles technicien, chef d'équipe et administrateur, droits par site.
 - Consulter l'historique et les tickets ouverts d'un équipement du parc simulé, puis créer un ticket seulement après l'approbation explicite du brouillon affiché.
 
 ## Architecture cible
@@ -154,8 +154,8 @@ flowchart TD
 
 | Couche du schéma | Présent dans le dépôt | Évolution prévue |
 | --- | --- | --- |
-| Clients | Streamlit avec connexion par clé, questions, import de manuels (techniciens) et carte de brouillon de ticket à approuver ; client terminal avec recherche par photo | Bot Telegram ou Discord |
-| API et sécurité | API FastAPI : questions, approbation des brouillons, imports de manuels et de photos, indexation et état des services ; validation des fichiers ; comptes locaux à clé hachée, rôles technicien et lecteur, sites ; jetons HMAC d'identité et d'approbation | Authentification JWT/OAuth, comptes de messagerie associés et permissions documentaires |
+| Clients | Streamlit avec connexion par clé, questions, import de manuels (chefs d'équipe et administrateurs) et carte de brouillon de ticket à approuver ; client terminal avec recherche par photo | Bot Telegram ou Discord |
+| API et sécurité | API FastAPI : questions, approbation des brouillons, imports de manuels et de photos, indexation et état des services ; validation des fichiers ; comptes locaux en SQLite à clé hachée, rôles technicien, chef d'équipe et administrateur, sites ; jetons HMAC d'identité et d'approbation | Authentification JWT/OAuth, comptes de messagerie associés et permissions documentaires |
 | Ingestion | PyMuPDF/LlamaIndex, texte, tableaux, figures, pages et versions | OCR local pour les PDF scannés, métadonnées d'équipement et droits d'accès |
 | Orchestration | Routage LangGraph vers les agents documentaire, garantie et maintenance ; interruption et reprise pour l'approbation humaine | Gestion de conversation, planification et clarifications |
 | Vérification | Références documentaires conservées ; Pydantic utilisé pour le routage | Validation structurée des réponses, contrôle des références, incertitudes et demandes de clarification |
@@ -220,7 +220,7 @@ maintidoc/
 │   ├── processed/        figures extraites et descriptions visuelles en cache
 │   ├── datasets/         jeux de données d'évaluation et d'adaptation
 │   ├── maintenance/      parc_demo.json, graine du parc simulé (base SQLite locale exclue de Git)
-│   ├── securite/         comptes.json, empreintes des clés (exclu de Git)
+│   ├── securite/         comptes.sqlite, rôles et empreintes des clés (exclu de Git)
 │   └── garanties.json    registre de garanties fictif
 ├── src/maintidoc/
 │   ├── config.py         modèles, adresses des services et dossiers de données
@@ -330,7 +330,7 @@ Ouvrir **http://127.0.0.1:8503**. La documentation interactive de l'API est sur 
 
 Streamlit n'appelle que l'API. L'API appelle le graphe LangGraph pour les questions et le serveur MCP pour l'indexation.
 
-Se connecter d'abord avec une clé de compte dans la barre latérale. L'import et l'indexation des PDF sont réservés aux techniciens :
+Se connecter d'abord avec une clé de compte dans la barre latérale. L'import et l'indexation des PDF sont réservés aux chefs d'équipe et aux administrateurs :
 
 1. Sélectionner un PDF dans la barre latérale.
 2. Cliquer sur **Indexer les PDF** pour enregistrer le PDF sélectionné et lancer l'indexation. Le bouton **Importer le fichier** permet de l'enregistrer pour l'indexer plus tard.
@@ -421,7 +421,7 @@ graph TD;
 | `consulter_maintenance` | Équipement inconnu, site non autorisé ou serveur injoignable : message d'erreur | `orchestrateur` |
 | `consulter_maintenance` | Historique et tickets ouverts lus | `analyser_demande` |
 | `analyser_demande` | Brouillon proposé : compte technicien, ticket nécessaire, aucun ticket ouvert ne couvre le problème | `attendre_approbation` |
-| `analyser_demande` | Simple consultation, ticket déjà ouvert, compte lecteur ou analyse inexploitable | `orchestrateur` |
+| `analyser_demande` | Simple consultation, ticket déjà ouvert, rôle sans droit de création ou analyse inexploitable | `orchestrateur` |
 | `attendre_approbation` | Interruption (`interrupt`) ; reprise avec une approbation et son jeton signé | `enregistrer_ticket` |
 | `attendre_approbation` | Reprise avec une annulation | `orchestrateur` |
 | `enregistrer_ticket` | Ticket créé, ou déjà créé pour ce brouillon | `orchestrateur` |
@@ -429,9 +429,9 @@ graph TD;
 
 ### Règles de sécurité
 
-- **Comptes** : `uv run maintidoc-comptes init` crée trois comptes de démonstration et affiche leurs clés une seule fois. `data/securite/comptes.json` (exclu de Git) n'en garde que l'empreinte SHA-256. Chaque route de l'API exige l'en-tête `Authorization: Bearer <clé>`.
+- **Comptes** : `uv run maintidoc-comptes init` crée quatre comptes de démonstration et affiche leurs clés une seule fois. La base `data/securite/comptes.sqlite` (exclue de Git) garde les rôles (`technicien`, `chef_equipe`, `admin`, contrôlés par une contrainte) et seulement l'empreinte SHA-256 des clés. Chaque route de l'API exige l'en-tête `Authorization: Bearer <clé>`.
 - **Identité transmise au serveur de maintenance** : l'API signe pour chaque appel une assertion d'identité HMAC valable 5 minutes, avec `MAINTIDOC_SECRET`. Le serveur la vérifie et relit le rôle et les sites dans le fichier de comptes : un appelant ne peut ni se déclarer technicien ni changer de site.
-- **Droits par site et par rôle** : un compte ne lit que les équipements de ses sites. Seul un technicien reçoit un brouillon, l'approuve et crée un ticket ; l'import de PDF et l'indexation lui sont aussi réservés.
+- **Droits par site et par rôle** : un compte ne lit que les équipements de ses sites. Les trois rôles peuvent approuver un brouillon sur leurs sites ; l'import de PDF et l'indexation sont réservés aux chefs d'équipe et aux administrateurs.
 - **Jeton lié au contenu** : au clic, l'API vérifie le propriétaire du brouillon, son empreinte (SHA-256 de l'équipement, du titre et de la description) et son expiration (15 minutes), puis signe un jeton d'approbation valable 2 minutes. `create_ticket` refuse un jeton émis pour un autre utilisateur, un autre équipement ou un autre contenu.
 - **Idempotence** : un brouillon donne au plus un ticket, grâce à une contrainte d'unicité en base. Un second clic, ou deux clics simultanés, renvoient le même ticket.
 - **Modèle sans outil d'action** : le modèle analyse seulement l'historique, transmis comme données non fiables. Le code appelle les outils de lecture, et seul le nœud exécuté après l'approbation appelle `create_ticket`.
@@ -446,7 +446,8 @@ graph TD;
 | --- | --- | --- |
 | `tech.casa` | technicien | CASA |
 | `tech.rabat` | technicien | RABAT |
-| `lecteur.casa` | lecteur | CASA |
+| `chef.casa` | chef_equipe | CASA |
+| `admin` | admin | CASA, RABAT |
 
 Le client terminal ne traite pas la maintenance : une demande qui cite un équipement y reçoit un message qui renvoie vers Streamlit.
 
@@ -460,13 +461,13 @@ Sur une base neuve, dans Streamlit :
 4. « IMP-CASA-01 fait des bourrages papier depuis ce matin » : un brouillon s'affiche. **Approuver** crée le ticket T-0004 et les boutons disparaissent.
 5. Second clic : rejouer une approbation par l'API renvoie le même ticket, comme ci-dessous.
 6. Une nouvelle demande sur un autre problème, par exemple « IMP-CASA-01 laisse des traces d'encre sur les pages », produit un brouillon. **Annuler** répond « Brouillon annulé : aucun ticket créé. »
-7. « Historique de IMP-RABAT-01 » est refusé à `tech.casa` (site non autorisé). Connecté ensuite avec `lecteur.casa`, l'import de PDF est masqué et une panne signalée ne produit aucun brouillon : la réponse demande de passer par un technicien du site.
+7. « Historique de IMP-RABAT-01 » est refusé à `tech.casa` (site non autorisé). Pour `tech.casa`, l'import de PDF est masqué ; connecté avec `chef.casa`, il apparaît.
 
 Pour l'étape 5, dans PowerShell, avec la clé de `tech.casa` :
 
 ```powershell
 $entetes = @{ Authorization = "Bearer <clé de tech.casa>" }
-$question = @{ question = "POM-CASA-01 vibre fortement depuis ce matin" } | ConvertTo-Json
+$question = @{ question = "P-101 vibre fortement depuis ce matin" } | ConvertTo-Json
 $r = Invoke-RestMethod -Method Post http://127.0.0.1:8010/questions -Headers $entetes -ContentType "application/json" -Body $question
 $decision = @{ decision = "approuver"; empreinte = $r.brouillon.empreinte } | ConvertTo-Json
 $url = "http://127.0.0.1:8010/conversations/$($r.conversation_id)/approbation"

@@ -10,11 +10,10 @@ from typing import Annotated
 from fastapi import Depends, Header, HTTPException
 
 from maintidoc.security import comptes
+from maintidoc.security.roles import peut_modifier_corpus
 
 PREFIXE = "Bearer "
-
-
-RESERVE_TECHNICIENS = "Action réservée aux techniciens."
+RESERVE_GESTION_CORPUS = "Action réservée aux chefs d'équipe et aux administrateurs."
 
 
 @dataclass(frozen=True)
@@ -54,9 +53,10 @@ def utilisateur_courant(
     return Utilisateur(fiche["identifiant"], fiche["role"], tuple(fiche["sites"]))
 
 
-def technicien(
+def gestionnaire_corpus(
     utilisateur: Annotated[Utilisateur, Depends(utilisateur_courant)],
 ) -> Utilisateur:
-    if utilisateur.role != "technicien":
-        raise HTTPException(status_code=403, detail=RESERVE_TECHNICIENS)
+    """Importer un PDF ou lancer l'indexation modifie le corpus partagé."""
+    if not peut_modifier_corpus(utilisateur.role):
+        raise HTTPException(status_code=403, detail=RESERVE_GESTION_CORPUS)
     return utilisateur

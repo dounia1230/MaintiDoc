@@ -56,9 +56,10 @@ def api(monkeypatch, tmp_path):
         return {"conversation_id": "c1", "reponse": REPONSE, "parcours": PARCOURS}
 
     monkeypatch.setattr(api_main, "interroger", interroger)
-    # Un technicien connecté ; les tests de clés passent par tests/test_comptes.py.
+    # Un chef d'équipe connecté (il peut importer et indexer) ; les tests de clés
+    # passent par tests/test_comptes.py.
     api_main.app.dependency_overrides[utilisateur_courant] = lambda: Utilisateur(
-        "tech.casa", "technicien", ("CASA",)
+        "chef.casa", "chef_equipe", ("CASA",)
     )
     client = TestClient(api_main.app, base_url=config.API_URL)
     yield SimpleNamespace(client=client, appels=appels)
@@ -415,7 +416,7 @@ def test_moi_avec_une_vraie_cle(tmp_path, monkeypatch):
     }
 
 
-def test_lecteur_ne_modifie_pas_le_corpus(api, monkeypatch):
+def test_technicien_ne_modifie_pas_le_corpus(api, monkeypatch):
     indexations = []
 
     async def indexer():
@@ -424,12 +425,14 @@ def test_lecteur_ne_modifie_pas_le_corpus(api, monkeypatch):
 
     monkeypatch.setattr(api_main, "indexer_manuels", indexer)
     api_main.app.dependency_overrides[utilisateur_courant] = lambda: Utilisateur(
-        "lecteur.casa", "lecteur", ("CASA",)
+        "tech.casa", "technicien", ("CASA",)
     )
     fichier = {"fichier": ("manuel.pdf", pdf_valide(), "application/pdf")}
     document = api.client.post("/documents", files=fichier)
     assert document.status_code == 403
-    assert document.json()["detail"] == "Action réservée aux techniciens."
+    assert document.json()["detail"] == (
+        "Action réservée aux chefs d'équipe et aux administrateurs."
+    )
     assert not list(config.dossier("documents").glob("*"))
     assert api.client.post("/index").status_code == 403
     assert not indexations

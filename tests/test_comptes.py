@@ -1,4 +1,6 @@
-"""Comptes de démonstration, clés hachées et identité de l'appelant de l'API."""
+"""Comptes de démonstration en SQLite, clés hachées et identité de l'appelant."""
+
+import sqlite3
 
 import pytest
 from fastapi import HTTPException
@@ -13,21 +15,34 @@ def cles(tmp_path, monkeypatch):
     return comptes.creer_comptes_demo()
 
 
-def test_init_cree_trois_comptes_haches(cles):
-    assert set(cles) == {"tech.casa", "tech.rabat", "lecteur.casa"}
-    assert len(set(cles.values())) == 3
-    texte = comptes.chemin_comptes().read_text(encoding="utf-8")
-    assert all(cle not in texte for cle in cles.values())
+def test_init_cree_quatre_comptes_haches(cles):
+    assert set(cles) == {"tech.casa", "tech.rabat", "chef.casa", "admin"}
+    assert len(set(cles.values())) == 4
+    contenu = comptes.chemin_comptes().read_bytes()
+    assert all(cle.encode() not in contenu for cle in cles.values())
+    with sqlite3.connect(comptes.chemin_comptes()) as conn:
+        assert [
+            n for (n,) in conn.execute("SELECT nom FROM roles ORDER BY niveau")
+        ] == [
+            "technicien",
+            "chef_equipe",
+            "admin",
+        ]
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO utilisateurs VALUES ('x', 'lecteur', 'CASA', 'e')"
+            )
     assert comptes.compte_par_cle(cles["tech.casa"]) == {
         "identifiant": "tech.casa",
         "role": "technicien",
         "sites": ["CASA"],
     }
-    assert comptes.compte("lecteur.casa") == {
-        "identifiant": "lecteur.casa",
-        "role": "lecteur",
+    assert comptes.compte("chef.casa") == {
+        "identifiant": "chef.casa",
+        "role": "chef_equipe",
         "sites": ["CASA"],
     }
+    assert comptes.compte("admin")["sites"] == ["CASA", "RABAT"]
     assert comptes.compte_par_cle("mauvaise") is None
     assert comptes.compte_par_cle("") is None
     assert comptes.compte("inconnu") is None
@@ -45,7 +60,7 @@ def test_commande_init_affiche_les_cles_une_fois(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(config, "DATA", tmp_path)
     comptes.main(["init"])
     sortie = capsys.readouterr().out
-    for identifiant in ("tech.casa", "tech.rabat", "lecteur.casa"):
+    for identifiant in ("tech.casa", "tech.rabat", "chef.casa", "admin"):
         assert identifiant in sortie
     assert "ne seront plus affichées" in sortie
     with pytest.raises(SystemExit):
@@ -70,8 +85,8 @@ def test_cle_absente_ou_invalide_401(cles, entete, detail):
 
 def test_utilisateur_courant_depuis_la_cle(cles):
     assert identite.utilisateur_courant(
-        f"Bearer {cles['lecteur.casa']}"
-    ) == identite.Utilisateur("lecteur.casa", "lecteur", ("CASA",))
+        f"Bearer {cles['chef.casa']}"
+    ) == identite.Utilisateur("chef.casa", "chef_equipe", ("CASA",))
     utilisateur = identite.utilisateur_courant(f"Bearer {cles['tech.rabat']}")
     assert utilisateur.en_dict() == {
         "identifiant": "tech.rabat",
@@ -88,10 +103,10 @@ def test_fichier_de_comptes_absent_401_cite_la_commande(cles):
     assert "uv run maintidoc-comptes init" in erreur.value.detail
 
 
-def test_technicien_exige():
+def test_gestion_du_corpus_exige_un_chef_d_equipe():
     with pytest.raises(HTTPException) as erreur:
-        identite.technicien(identite.Utilisateur("l", "lecteur", ("CASA",)))
+        identite.gestionnaire_corpus(identite.Utilisateur("t", "technicien", ("CASA",)))
     assert erreur.value.status_code == 403
-    assert erreur.value.detail == "Action réservée aux techniciens."
-    tech = identite.Utilisateur("t", "technicien", ("CASA",))
-    assert identite.technicien(tech) is tech
+    assert erreur.value.detail == identite.RESERVE_GESTION_CORPUS
+    chef = identite.Utilisateur("c", "chef_equipe", ("CASA",))
+    assert identite.gestionnaire_corpus(chef) is chef

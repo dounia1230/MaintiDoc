@@ -18,7 +18,8 @@ TITRE = "Bourrage papier récurrent"
 DESCRIPTION = "Bourrages répétés au bac arrière depuis la dernière intervention."
 EMPREINTE = empreinte_brouillon(EQUIPEMENT, TITRE, DESCRIPTION)
 TECHNICIEN = Utilisateur("tech.casa", "technicien", ("CASA",))
-LECTEUR = Utilisateur("lecteur.casa", "lecteur", ("CASA",))
+# Rôle absent de la base (refusé par sa contrainte) : contrôle de défense en profondeur.
+SANS_DROIT = Utilisateur("invite.casa", "invite", ("CASA",))
 TICKET = {
     "id": "T-0004",
     "equipement": EQUIPEMENT,
@@ -155,7 +156,7 @@ def test_approbation_signe_le_jeton_du_contenu_affiche(api_maintenance):
         ("empreinte", 409, "Le brouillon a changé"),
         ("expire", 410, "Brouillon expiré"),
         ("inconnu", 404, "reposez la question"),
-        ("lecteur_proprietaire", 403, "réservée aux techniciens"),
+        ("role_sans_ticket", 403, "ne permet pas de créer un ticket"),
         ("sans_secret", 503, "MAINTIDOC_SECRET"),
     ],
 )
@@ -173,9 +174,9 @@ def test_refus_d_approbation(cas, code, extrait, api_maintenance, monkeypatch):
         api_maintenance.fil("c1", expire_dans=timedelta(seconds=-1))
     elif cas == "inconnu":
         conversation_id = "inconnu"
-    elif cas == "lecteur_proprietaire":
-        api_maintenance.fil("c1", proprietaire=LECTEUR)
-        api_maintenance.connecte.utilisateur = LECTEUR
+    elif cas == "role_sans_ticket":
+        api_maintenance.fil("c1", proprietaire=SANS_DROIT)
+        api_maintenance.connecte.utilisateur = SANS_DROIT
     elif cas == "sans_secret":
         api_maintenance.fil("c1")
         monkeypatch.delenv("MAINTIDOC_SECRET")

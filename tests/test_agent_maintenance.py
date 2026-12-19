@@ -136,9 +136,13 @@ def analyse(**champs):
 
 def test_equipements_cites():
     assert maintenance.equipements_cites(
-        "(imp-casa-01), puis IMP-CASA-01 et POM-RABAT-01."
-    ) == ["IMP-CASA-01", "POM-RABAT-01"]
-    assert maintenance.equipements_cites("Epson ET-2850, ABC-DEF-1") == []
+        "(imp-casa-01), puis IMP-CASA-01 et p-101."
+    ) == ["IMP-CASA-01", "P-101"]
+    assert maintenance.equipements_cites("La pompe P-103 fuit") == ["P-103"]
+    assert (
+        maintenance.equipements_cites("Epson ET-2850, ABC-DEF-1, AP-101, P-1000, P-12")
+        == []
+    )
 
 
 @pytest.mark.parametrize(

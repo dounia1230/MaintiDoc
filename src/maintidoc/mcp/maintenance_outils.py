@@ -9,6 +9,7 @@ import sqlite3
 
 from maintidoc.database import maintenance
 from maintidoc.security import jetons
+from maintidoc.security.roles import peut_creer_ticket
 
 
 class RefusMaintenance(Exception):
@@ -68,7 +69,7 @@ def creer_ticket(
     ticket renvoie ce ticket (deja_cree), même après l'expiration du jeton.
     """
     equipement_id = normaliser(equipement_id)
-    if utilisateur["role"] != "technicien":
+    if not peut_creer_ticket(utilisateur["role"]):
         raise RefusMaintenance(
             "Accès refusé : votre compte ne peut pas créer de ticket."
         )
