@@ -17,9 +17,11 @@ def test_aller_retour_et_type(secret):
 def test_alteration_et_autre_secret_refusees(secret, monkeypatch):
     jeton = jetons.signer({"type": "identite", "utilisateur": "tech.casa"}, 300)
     charge, signature = jeton.split(".")
+    # La signature dépend de l'heure : la fin remplacée doit toujours différer.
+    fin = "AA" if signature[-2:] != "AA" else "BA"
     for faux in (
         charge + "x." + signature,
-        charge + "." + signature[:-2] + "AA",
+        charge + "." + signature[:-2] + fin,
         "abc",
         "",
         "a.b.c",
