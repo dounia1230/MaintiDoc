@@ -208,19 +208,52 @@ Le serveur MCP sérialise les recherches et l'indexation avec un verrou. Utilise
 
 ## Organisation du code
 
-| Fichier | Responsabilité |
+Le code applicatif forme le paquet Python `maintidoc`, installé par `uv sync` depuis `src/`. Les clients l'importent sous la forme `maintidoc.…`.
+
+```text
+maintidoc/
+├── data/
+│   ├── documents/        manuels PDF (locaux, exclus de Git)
+│   ├── images/           photos fournies par les utilisateurs
+│   ├── processed/        figures extraites et descriptions visuelles en cache
+│   ├── datasets/         jeux de données d'évaluation et d'adaptation
+│   └── garanties.json    registre de garanties fictif
+├── src/maintidoc/
+│   ├── config.py         modèles, adresses des services et dossiers de données
+│   ├── ingestion/        pdf_parser, image_extractor, chunking, pipeline, uploads
+│   ├── embeddings/       text_encoder (BGE-M3), image_encoder (CLIP)
+│   ├── retrieval/        vector_store, retriever, rag, figures, fusion*, reranker*
+│   ├── models/           vlm (génération et description d'images)
+│   ├── training/         dataset*, train*, evaluate*
+│   ├── agents/           state, nodes, graph, garantie
+│   ├── mcp/              server, tools, client
+│   └── database/*, security/*
+├── clients/              streamlit_app, cli, telegram_bot*
+├── tests/
+├── notebooks/
+└── docker-compose.yml
+```
+
+`*` : module réservé à une étape suivante de la feuille de route.
+
+| Module | Responsabilité |
 | --- | --- |
-| `config.py` | Modèles Ollama, BGE-M3, adresses des services et chemins locaux |
-| `ingestion.py` | Extraction PDF, tableaux, figures et construction des index |
-| `stockage.py` | Collections Qdrant, filtres, recherche vectorielle et publication des versions |
-| `vision.py` | Descriptions VLM, cache des descriptions et embeddings CLIP |
-| `recherche.py` | Recherche BM25/vectorielle et sélection des figures |
-| `rag.py` | Recherche documentaire et génération de réponses sourcées |
-| `mcp_server.py` | Outils documentaires exposés en MCP |
-| `agents.py` / `orchestrateur.py` | Agents spécialisés et graphe LangGraph |
-| `app.py` / `main.py` | Interface Streamlit et client terminal |
-| `fichiers.py` | Validation des imports, appels d'indexation et affichage des sources |
-| `garantie.py` / `data/garanties.json` | Consultation du registre de garanties fictif |
+| `config.py` | Modèles Ollama, adresses des services et `dossier(nom)` pour les chemins de données |
+| `ingestion/pdf_parser.py` | Texte et tableaux d'un PDF, assemblage des passages, tableaux et figures |
+| `ingestion/image_extractor.py` | Images intégrées et schémas vectoriels d'une page |
+| `ingestion/chunking.py` | Découpage en passages d'environ 256 mots |
+| `ingestion/pipeline.py` | Indexation complète et publication d'une version |
+| `ingestion/uploads.py` | Validation et enregistrement des fichiers importés, recherche des photos |
+| `embeddings/` | Embeddings BGE-M3 (texte) et CLIP (images) |
+| `models/vlm.py` | Modèle de chat et descriptions visuelles mises en cache |
+| `retrieval/vector_store.py` | Collections Qdrant, filtres, recherche vectorielle et versions publiées |
+| `retrieval/retriever.py` | Recherche BM25/vectorielle et sélection des figures |
+| `retrieval/rag.py` | Recherche documentaire et génération de réponses sourcées |
+| `retrieval/figures.py` | Figures et aperçus de pages cités dans une réponse |
+| `mcp/server.py`, `mcp/tools.py` | Serveur MCP et outils documentaires |
+| `mcp/client.py` | Client MCP, indexation à distance et messages d'erreur |
+| `agents/` | État, nœuds, graphe LangGraph et registre de garanties fictif |
+| `clients/streamlit_app.py`, `clients/cli.py` | Interface Streamlit et client terminal |
 | `tests/` | Tests applicatifs, stockage Qdrant et intégration avec modèles réels |
 
 ## Installation du prototype actuel
@@ -261,13 +294,13 @@ Le modèle de chat doit prendre en charge les outils et les sorties JSON. Le mod
 Premier terminal :
 
 ```powershell
-uv run mcp_server.py
+uv run maintidoc-mcp
 ```
 
 Second terminal :
 
 ```powershell
-uv run streamlit run app.py
+uv run streamlit run clients/streamlit_app.py
 ```
 
 Ouvrir **http://127.0.0.1:8503**. Le tableau de bord Qdrant est disponible sur http://127.0.0.1:6333/dashboard. Les ports MCP `24001` et Streamlit `8503` distinguent MAINTiDOC de l'application source.
@@ -277,7 +310,9 @@ Ouvrir **http://127.0.0.1:8503**. Le tableau de bord Qdrant est disponible sur h
 3. Poser une question technique en précisant l'équipement.
 4. Consulter les figures ou aperçus des pages du manuel affichés avec la réponse, lorsqu'ils sont disponibles.
 
-Streamlit accepte les manuels PDF jusqu'à 50 Mo. Les manuels peuvent aussi être placés dans `data/manuels/`. Ces données restent locales et sont exclues de Git.
+Streamlit accepte les manuels PDF jusqu'à 50 Mo. Les manuels peuvent aussi être placés dans `data/documents/`. Ces données restent locales et sont exclues de Git.
+
+Après la réorganisation du 19 décembre 2026, les figures extraites sont rangées dans `data/processed/figures/`. Un index construit auparavant référence encore `figures/…` : relancer une fois l'indexation. Les descriptions visuelles déjà calculées restent en cache dans `data/processed/descriptions/` et ne sont pas recalculées.
 
 L'indexation extrait texte, tableaux et figures, décrit les figures avec le VLM, puis calcule BGE-M3 et CLIP dans deux collections Qdrant distinctes. Les descriptions visuelles sont mises en cache. La première ingestion d'un long manuel peut prendre du temps. Une nouvelle version n'est publiée qu'après la réussite des deux index ; un échec de calcul conserve la version précédente.
 
@@ -292,13 +327,13 @@ Chaque question est indépendante. Le registre de garantie est fictif et consult
 ## Utilisation en terminal
 
 ```powershell
-uv run ingestion.py
-uv run main.py "Comment retirer un bourrage papier sur mon Epson ET-2850 ?"
-uv run main.py "À quelle figure ressemble mon appareil ?" --photo nom_de_la_photo
-uv run garantie.py PX200-0042
+uv run maintidoc-index
+uv run python clients/cli.py "Comment retirer un bourrage papier sur mon Epson ET-2850 ?"
+uv run python clients/cli.py "À quelle figure ressemble mon appareil ?" --photo nom_de_la_photo
+uv run python -m maintidoc.agents.garantie PX200-0042
 ```
 
-`--photo` désigne un fichier dans `data/photos/`, avec ou sans extension. L'ingestion et les questions documentaires nécessitent Qdrant et Ollama. Ne pas exécuter plusieurs ingestions ou plusieurs serveurs MCP simultanément sur le même préfixe Qdrant.
+`--photo` désigne un fichier dans `data/images/`, avec ou sans extension. L'ingestion et les questions documentaires nécessitent Qdrant et Ollama. Ne pas exécuter plusieurs ingestions ou plusieurs serveurs MCP simultanément sur le même préfixe Qdrant.
 
 ## Vérification et dépannage
 
@@ -336,7 +371,7 @@ Résultats observés le 26 novembre 2026 : **66 tests courants réussis**, **16 
 - **Qdrant inaccessible** : vérifier `docker compose ps`, `docker compose logs qdrant` et `QDRANT_URL`.
 - **Modèle absent** : vérifier `ollama list` puis télécharger le modèle configuré avec `ollama pull`.
 - **Dimension incompatible** : BGE-M3 attend 1024 dimensions ; vérifier `.env` et réindexer. Les anciens vecteurs Nomic/PGVector ne sont pas réutilisables.
-- **MCP inaccessible** : lancer `uv run mcp_server.py` et vérifier `MCP_URL`.
+- **MCP inaccessible** : lancer `uv run maintidoc-mcp` et vérifier `MCP_URL`.
 - **Indexation longue** : suivre le terminal MCP ; un second clic attend le même traitement. En cas d'échec, un nouveau clic peut réessayer.
 
 Pour arrêter Qdrant sans supprimer ses données : `docker compose stop qdrant`.

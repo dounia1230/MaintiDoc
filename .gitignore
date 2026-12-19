@@ -8,8 +8,8 @@ __pycache__/
 /docs/
 /Feuille de route du projet IA Générative Multi Modale et Agentique.pdf
 data/qdrant/
-data/figures/
-data/descriptions/
-data/manuels/*.pdf
-data/photos/*
-!data/photos/.gitkeep
+data/documents/*.pdf
+data/images/*
+!data/images/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
