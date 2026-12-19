@@ -1,5 +1,7 @@
 """Vérification humaine des exemples dans le terminal."""
 
+import json
+
 import pytest
 
 from maintidoc import config
@@ -110,3 +112,34 @@ def test_deja_verifies_ignores_et_nom_obligatoire(tmp_path):
     assert bilan == {"valide": 0, "rejete": 0, "passe": 0}
     with pytest.raises(ValueError):
         verification.verifier(tmp_path / "exemples.jsonl", "  ")
+
+
+def test_affiche_question_passage_reponse_courte_et_citation(tmp_path):
+    _, _, sorties = lancer(tmp_path, [ex("a")], ["s"])
+    assert "Question : Où est le bac ?" in sorties
+    assert "Réponse courte : À l'avant." in sorties
+    assert "Citation : m.pdf, page 2" in sorties
+    assert "Passage : Le bac est à l'avant." in sorties
+
+
+def test_reponse_corrigee_utilisee_dans_l_export_qwen_vl(tmp_path):
+    from maintidoc.training import exports
+
+    identifiant = next(
+        c * 12 for c in "fedcba9876543210" if not exports.sans_reponse(c * 12)
+    )
+    exemple = ex(
+        identifiant,
+        element=identifiant,
+        famille="imprimante",
+        negatifs=[
+            {"texte": "N", "fichier": "m.pdf", "page": 9, "type": "texte", "rang": 4}
+        ],
+    )
+    _, resultat, _ = lancer(tmp_path, [exemple], ["a", "Tirez le bac vers vous."])
+    sortie = tmp_path / "export"
+    exports.exporter_llamafactory(list(resultat.values()), sortie)
+    (entree,) = json.loads((sortie / "maintidoc_train.json").read_text("utf-8"))
+    assistant = json.loads(entree["messages"][-1]["content"])
+    assert assistant["reponse"] == "Tirez le bac vers vous."
+    assert assistant["sources"][0] == {"source": "m.pdf", "page": 2, "figure": None}

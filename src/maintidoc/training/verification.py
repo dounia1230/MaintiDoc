@@ -35,7 +35,8 @@ def _afficher(exemple: dict, ecrire: Callable[[str], None]) -> None:
         f"{exemple['type']} · {citation['fichier']} p. {citation['page']}"
     )
     ecrire(f"Question : {exemple['question']}")
-    ecrire(f"Réponse : {exemple['reponse']}")
+    ecrire(f"Réponse courte : {exemple['reponse']}")
+    ecrire(f"Citation : {citation['fichier']}, page {citation['page']}")
     passage = exemple["positif"]["texte"]
     suite = "…" if len(passage) > LONGUEUR_PASSAGE else ""
     ecrire(f"Passage : {passage[:LONGUEUR_PASSAGE]}{suite}")
