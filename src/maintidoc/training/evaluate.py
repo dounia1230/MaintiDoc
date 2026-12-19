@@ -40,6 +40,31 @@ def mrr_a_10(rang: int | None) -> float:
     return 1 / rang if rang is not None and rang <= 10 else 0.0
 
 
+def exemples_de_test(exemples: list[dict], fiche: dict) -> tuple[list[dict], int]:
+    """Exemples de test jamais vus par cette version, et le nombre d'écartés.
+
+    Une régénération du jeu peut faire passer en test une page qui était en train :
+    tout exemple dont l'identifiant, le passage ou le groupe a servi à l'entraînement
+    ou au choix du point est écarté.
+    """
+    vus = fiche.get("vus")
+    if vus is None:
+        raise ValueError(
+            "Cette version n'a pas gardé la trace de ses exemples d'entraînement : "
+            "réentraînez-la avant de l'évaluer."
+        )
+    ids, elements, groupes = (set(vus[c]) for c in ("ids", "elements", "groupes"))
+    test = train.exemples_par_partie(exemples, fiche["essai_technique"])["test"]
+    gardes = [
+        e
+        for e in test
+        if e["id"] not in ids
+        and e["element"] not in elements
+        and e["groupe"] not in groupes
+    ]
+    return gardes, len(test) - len(gardes)
+
+
 def collecter_candidats(exemples: list[dict], corpus, base, suivi=print) -> list[tuple]:
     """Les 20 candidats de la recherche pour chaque question, et les clés pertinentes."""
     cles = [cle_element(e) for e in corpus.elements]
@@ -159,7 +184,7 @@ def evaluer_version(version: str, corpus, base, suivi=print) -> Path:
         raise ValueError(f"Version introuvable : {sortie}")
     fiche = json.loads(fiche_chemin.read_text(encoding="utf-8"))
     essai = fiche["essai_technique"]
-    test = train.exemples_par_partie(lire_exemples(chemin_exemples()), essai)["test"]
+    test, deja_vus = exemples_de_test(lire_exemples(chemin_exemples()), fiche)
     if not test:
         raise ValueError("Aucun exemple de test à évaluer.")
     listes = collecter_candidats(test, corpus, base, suivi)
@@ -181,6 +206,7 @@ def evaluer_version(version: str, corpus, base, suivi=print) -> Path:
         "candidats": CANDIDATS,
         "questions": len(test),
         "exclues": exclues,
+        "deja_vus": deja_vus,
         "empreinte_test": train.empreinte(test),
         "empreinte_entrainement": fiche["empreinte"],
         "agregat": agregat,
@@ -199,6 +225,11 @@ def evaluer_version(version: str, corpus, base, suivi=print) -> Path:
         f"## Évaluation du reranker, version {version}\n\n{avertissement}"
         f"Questions de test : {len(test)}"
         + (f" (dont {exclues} exclues : passage absent de l'index)" if exclues else "")
+        + (
+            f" ; {deja_vus} autres écartées, déjà vues à l'entraînement"
+            if deja_vus
+            else ""
+        )
         + ". Pour chaque question, les 20 premiers candidats de la recherche "
         "(BM25 + BGE-M3 fusionnés par RRF) sont reclassés ; une question dont le "
         "passage attendu n'est pas parmi les 20 compte 0.\n\n"

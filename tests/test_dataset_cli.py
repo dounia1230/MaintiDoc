@@ -119,12 +119,16 @@ def test_cli_libere_le_verrou_meme_apres_une_erreur(commande):
 def test_cli_reranker_entrainer_un_essai_technique(commande, monkeypatch):
     from maintidoc.training import train
 
+    # La question de validation porte sur un passage de l'index simulé.
+    cle = dataset.cle_element(element("Remplissez le réservoir noir " * 8, page=3))
     exemples = [
         {
             "id": f"e{i}",
             "split": split,
             "statut": "a_verifier",
             "question": f"Q{i} ?",
+            "element": cle if split == "val" else f"el{i}",
+            "groupe": cle if split == "val" else f"el{i}",
             "positif": {"texte": "P"},
             "negatifs": [{"texte": f"N{j}", "rang": 4 + j} for j in range(7)],
         }
@@ -134,7 +138,8 @@ def test_cli_reranker_entrainer_un_essai_technique(commande, monkeypatch):
 
     def faux_lancement(colonnes, validation, args, reglages, sortie):
         assert reglages.epochs == 1 and reglages.taux == 1e-5
-        return {"meilleur_score": 0.5}
+        assert len(validation) == 1 and validation[0]["documents"]
+        return {"score_val_initial": 0.4, "meilleur_score": 0.5}
 
     monkeypatch.setattr(train, "_lancer", faux_lancement)
     cli.main_reranker(

@@ -1,11 +1,14 @@
 """Fine-tuning du reranker : sélection des exemples, versions, réglages et traçabilité."""
 
 import json
+import types
 
+import numpy
 import pytest
 
+from aides_dataset import element
 from maintidoc import config
-from maintidoc.training import train
+from maintidoc.training import dataset, train
 
 
 def ex(id, split="train", statut="valide", negs=7):
@@ -16,6 +19,8 @@ def ex(id, split="train", statut="valide", negs=7):
         "langue": "fr",
         "famille": "imprimante",
         "question": f"Question {id} ?",
+        "element": f"el-{id}",
+        "groupe": f"gr-{id}",
         "positif": {"texte": f"Positif {id}", "score_base": 0.9},
         "negatifs": None
         if negs is None
@@ -53,15 +58,58 @@ def test_colonnes_une_question_un_positif_sept_negatifs():
     assert colonnes["negative_7"] == ["Na-6"]
 
 
-def test_echantillons_de_validation_positif_et_negatifs():
-    (echantillon,) = train.echantillons_validation(
-        [ex("v", "val"), ex("w", "val", negs=0)]
-    )
-    assert echantillon == {
-        "query": "Question v ?",
-        "positive": ["Positif v"],
-        "negative": [f"Nv-{i}" for i in range(7)],
-    }
+def test_echantillons_de_validation_vingt_candidats_de_la_recherche():
+    # Même protocole que le test : les candidats réels de la recherche, positif non forcé.
+    docs = [element(f"passage {i} " * 10, page=10 + i) for i in range(4)]
+    listes = [
+        (
+            {
+                "question": "Q1 ?",
+                "positif": {"texte": "Positif 1"},
+                "pertinents": {dataset.cle_element(docs[2])},
+            },
+            docs,
+        ),
+        (
+            {
+                "question": "Q2 ?",
+                "positif": {"texte": "Positif absent"},
+                "pertinents": {"absent"},
+            },
+            docs[:2],
+        ),
+    ]
+    assert train.echantillons_validation(listes) == [
+        {
+            "query": "Q1 ?",
+            "positive": [docs[2].page_content],
+            "documents": [d.page_content for d in docs],
+        },
+        {
+            "query": "Q2 ?",
+            "positive": ["Positif absent"],
+            "documents": [docs[0].page_content, docs[1].page_content],
+        },
+    ]
+
+
+def test_validation_compte_zero_si_le_positif_manque():
+    class FauxModele:
+        model_card_data = types.SimpleNamespace(
+            set_evaluation_metrics=lambda *args, **kwargs: None
+        )
+
+        def predict(self, paires, **kwargs):
+            return numpy.array([1.0 if "bon" in doc else 0.0 for _, doc in paires])
+
+    echantillons = [
+        {"query": "q1", "positive": ["bon"], "documents": ["x", "bon", "y"]},
+        {"query": "q2", "positive": ["bon absent"], "documents": ["x", "y"]},
+    ]
+    mesures = train.evaluateur_validation(echantillons)(FauxModele())
+    # q1 : pertinent classé premier ; q2 : absent des candidats, il compte 0.
+    assert mesures["val_mrr@10"] == pytest.approx(0.5)
+    assert train.METRIQUE == "eval_val_mrr@10"
 
 
 def test_versions_numerotees_et_etiquetees(tmp_path):
@@ -87,7 +135,7 @@ def test_reglages_memoire_et_selection_du_meilleur(tmp_path, monkeypatch):
     assert args["eval_strategy"] == "steps" and args["eval_steps"] == 10
     assert args["save_steps"] == args["eval_steps"]
     assert args["load_best_model_at_end"] is True
-    assert args["metric_for_best_model"] == "eval_val_ndcg@10"
+    assert args["metric_for_best_model"] == "eval_val_mrr@10"
     assert args["report_to"] == "none"
 
 
@@ -97,6 +145,16 @@ def test_mlflow_branche_s_il_est_installe(tmp_path, monkeypatch):
     assert args["report_to"] == ["mlflow"]
 
 
+def faux_candidats(exemples):
+    return [
+        (
+            {**e, "pertinents": {e["element"]}},
+            [element(e["positif"]["texte"], page=50)],
+        )
+        for e in exemples
+    ]
+
+
 def test_entrainer_versionne_modele_reglages_et_empreinte(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DATA", tmp_path)
     recu = {}
@@ -104,12 +162,19 @@ def test_entrainer_versionne_modele_reglages_et_empreinte(monkeypatch, tmp_path)
     def faux_lancement(colonnes, validation, args, reglages, sortie):
         recu.update(colonnes=colonnes, validation=validation, args=args)
         (sortie / "modele").mkdir(parents=True)
-        return {"meilleur_score": 0.8, "meilleure_etape": 20, "historique": []}
+        return {
+            "score_val_initial": 0.6,
+            "meilleur_score": 0.8,
+            "meilleure_etape": 20,
+            "historique": [],
+        }
 
     monkeypatch.setattr(train, "_lancer", faux_lancement)
     exemples = [ex(f"t{i}") for i in range(3)] + [ex("v", "val"), ex("x", "test")]
     exemples.append(ex("q", statut="a_verifier"))
-    sortie = train.entrainer(exemples, essai_technique=True, suivi=lambda m: None)
+    sortie = train.entrainer(
+        exemples, faux_candidats, essai_technique=True, suivi=lambda m: None
+    )
     assert sortie == config.dossier("modeles") / "reranker" / "essai-technique-001"
     fiche = json.loads((sortie / "entrainement.json").read_text(encoding="utf-8"))
     assert (
@@ -117,18 +182,74 @@ def test_entrainer_versionne_modele_reglages_et_empreinte(monkeypatch, tmp_path)
     )
     assert fiche["modele_de_base"] == config.RERANKER_MODEL
     assert fiche["exemples"] == {"train": 4, "val": 1, "test": 1, "ignores": 0}
-    assert fiche["empreinte"] == train.empreinte(
-        [e for e in exemples if e["split"] in ("train", "val")]
-    )
+    vus = [e for e in exemples if e["split"] in ("train", "val")]
+    assert fiche["empreinte"] == train.empreinte(vus)
+    assert fiche["empreinte_test"] == train.empreinte([exemples[4]])
+    # Ce qui a servi à l'entraînement ou au choix du point ne doit jamais être testé.
+    assert fiche["vus"] == {
+        "ids": sorted(e["id"] for e in vus),
+        "elements": sorted(e["element"] for e in vus),
+        "groupes": sorted(e["groupe"] for e in vus),
+    }
     assert fiche["reglages"]["taux"] == 2e-5
-    assert fiche["meilleur_score"] == 0.8
-    assert len(recu["colonnes"]["query"]) == 4 and len(recu["validation"]) == 1
+    assert fiche["meilleur_score"] == 0.8 and fiche["depasse_la_base"] is True
+    assert len(recu["colonnes"]["query"]) == 4
+    assert recu["validation"] == [
+        {
+            "query": "Question v ?",
+            "positive": ["Positif v"],
+            "documents": ["Positif v"],
+        }
+    ]
+
+
+def test_entrainer_signale_si_aucun_point_ne_depasse_la_base(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(
+        train,
+        "_lancer",
+        lambda *args: {"score_val_initial": 0.7, "meilleur_score": 0.7},
+    )
+    messages = []
+    sortie = train.entrainer(
+        [ex("t"), ex("v", "val")], faux_candidats, suivi=messages.append
+    )
+    fiche = json.loads((sortie / "entrainement.json").read_text(encoding="utf-8"))
+    assert fiche["depasse_la_base"] is False
+    assert any("modèle de base" in m for m in messages)
+
+
+def test_entrainer_collecte_la_validation_avant_de_creer_la_version(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    with pytest.raises(ValueError, match="validation"):
+        train.entrainer(
+            [ex("t"), ex("v", "val")], lambda exemples: [], suivi=lambda m: None
+        )
+    assert not train.dossier_versions().exists()
+
+
+def test_meilleur_point_copie_depuis_le_disque(tmp_path):
+    # Si le Trainer n'a pas pu recharger le meilleur point, la mémoire contient le
+    # dernier : on copie donc le point retenu, tel qu'il est sur le disque.
+    point = tmp_path / "points" / "checkpoint-36"
+    point.mkdir(parents=True)
+    fichiers = ["config.json", "model.safetensors", "modules.json", "tokenizer.json"]
+    for nom in fichiers + ["trainer_state.json", "training_args.bin"]:
+        (point / nom).write_text(nom, encoding="utf-8")
+    assert train.conserver_meilleur_point(str(point), tmp_path) == 36
+    assert sorted(p.name for p in (tmp_path / "modele").iterdir()) == fichiers
+    with pytest.raises(RuntimeError, match="point"):
+        train.conserver_meilleur_point(None, tmp_path / "autre")
 
 
 def test_entrainer_sans_exemple_valide_message_clair(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DATA", tmp_path)
     with pytest.raises(ValueError, match="essai-technique"):
-        train.entrainer([ex("a", statut="a_verifier")], suivi=lambda m: None)
+        train.entrainer(
+            [ex("a", statut="a_verifier")], faux_candidats, suivi=lambda m: None
+        )
 
 
 def test_plongements_du_vocabulaire_geles():

@@ -139,3 +139,35 @@ def test_tableau_markdown():
     assert lignes[2] == (
         "| Toutes | 2 | 0,500 | 0,250 | 0,500 | 0,750 | 0,300 | 0,500 | 0,800 |"
     )
+
+
+def exemple_partie(id, split="test", element=None, groupe=None):
+    return {
+        "id": id,
+        "split": split,
+        "statut": "a_verifier",
+        "element": element or f"el-{id}",
+        "groupe": groupe or f"gr-{id}",
+    }
+
+
+def test_test_exclut_ce_qui_a_servi_a_l_entrainement():
+    # Une régénération peut faire passer en test une page vue à l'entraînement.
+    fiche = {
+        "essai_technique": True,
+        "vus": {"ids": ["a"], "elements": ["el-x"], "groupes": ["gr-y"]},
+    }
+    exemples = [
+        exemple_partie("a"),
+        exemple_partie("b", element="el-x"),
+        exemple_partie("c", groupe="gr-y"),
+        exemple_partie("d"),
+        exemple_partie("e", split="train"),
+    ]
+    test, deja_vus = evaluate.exemples_de_test(exemples, fiche)
+    assert [e["id"] for e in test] == ["d"] and deja_vus == 3
+
+
+def test_version_sans_trace_des_exemples_vus_refusee():
+    with pytest.raises(ValueError, match="réentraînez"):
+        evaluate.exemples_de_test([], {"essai_technique": True})

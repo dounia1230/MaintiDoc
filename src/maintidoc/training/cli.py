@@ -189,8 +189,14 @@ def _analyseur_reranker() -> argparse.ArgumentParser:
 def _executer_reranker(arguments) -> None:
     if arguments.commande == "entrainer":
         reglages = train.Reglages(epochs=arguments.epochs, taux=arguments.taux)
+        exemples = lire_exemples(chemin_exemples())
+        _, elements, _, groupes = _lire_index()
+        corpus, base = preparer_corpus(elements, groupes), base_documentaire()
         sortie = train.entrainer(
-            lire_exemples(chemin_exemples()), reglages, arguments.essai_technique
+            exemples,
+            lambda val: evaluate.collecter_candidats(val, corpus, base),
+            reglages,
+            arguments.essai_technique,
         )
         print(f"Modèle enregistré : {sortie}")
     else:

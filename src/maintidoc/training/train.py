@@ -2,6 +2,11 @@
 
 Chaque modèle est enregistré dans data/modeles/reranker/<version>/ avec ses réglages,
 l'empreinte des exemples d'entraînement et de validation, et le score de validation.
+
+Le meilleur point est choisi comme on évalue le test : chaque question de validation
+reclasse les 20 candidats réels de la recherche. Ses négatifs filtrés ne suffiraient
+pas : le filtrage garde seulement ceux que le reranker de base classe déjà sous le
+positif, et le modèle de base y obtient la note maximale.
 """
 
 import hashlib
@@ -15,13 +20,16 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from langchain_core.documents import Document
+
 from maintidoc import config
+from maintidoc.training.dataset import cle_element
 
 ETIQUETTE_ESSAI = "essai-technique"
 ETIQUETTE = "reranker"
 NEGATIFS_PAR_QUESTION = 7
 PARTIES = ("train", "val", "test")
-METRIQUE = "eval_val_ndcg@10"
+METRIQUE = "eval_val_mrr@10"
 
 
 @dataclass
@@ -79,19 +87,64 @@ def colonnes_entrainement(exemples: list[dict]) -> tuple[dict[str, list[str]], i
     return colonnes, ignores
 
 
-def echantillons_validation(exemples: list[dict]) -> list[dict]:
-    """Positif et négatifs de chaque exemple de validation, pour choisir le meilleur point."""
-    return [
-        {
-            "query": e["question"],
-            "positive": [e["positif"]["texte"]],
-            "negative": [
-                n["texte"] for n in sorted(e["negatifs"], key=lambda n: n["rang"])
-            ],
-        }
-        for e in exemples
-        if e["negatifs"]
-    ]
+def echantillons_validation(listes: list[tuple[dict, list[Document]]]) -> list[dict]:
+    """Les candidats de la recherche pour chaque question de validation.
+
+    Les pertinents sont les candidats du groupe du positif ; si aucun n'a été trouvé,
+    le texte du positif, absent des documents, fait compter la question 0.
+    """
+    echantillons = []
+    for exemple, documents in listes:
+        pertinents = [
+            d.page_content for d in documents if cle_element(d) in exemple["pertinents"]
+        ]
+        echantillons.append(
+            {
+                "query": exemple["question"],
+                "positive": pertinents or [exemple["positif"]["texte"]],
+                "documents": [d.page_content for d in documents],
+            }
+        )
+    return echantillons
+
+
+def evaluateur_validation(echantillons: list[dict]):
+    """MRR@10 sur les candidats tels quels : un positif absent n'est pas réinséré."""
+    from sentence_transformers.cross_encoder.evaluation import (
+        CrossEncoderRerankingEvaluator,
+    )
+
+    return CrossEncoderRerankingEvaluator(
+        samples=echantillons,
+        at_k=10,
+        always_rerank_positives=False,
+        name="val",
+        batch_size=16,
+        write_csv=False,
+    )
+
+
+def conserver_meilleur_point(chemin: str | None, sortie: Path) -> int:
+    """Copie le point retenu dans sortie/modele et renvoie son étape.
+
+    Le Trainer recharge ce point en mémoire, mais il ne signale un échec que dans le
+    journal et garde alors le dernier : on prend donc le point sur le disque.
+    """
+    if not chemin:
+        raise RuntimeError("Aucun point de contrôle retenu sur la validation.")
+    shutil.copytree(
+        chemin,
+        sortie / "modele",
+        ignore=shutil.ignore_patterns(
+            "trainer_state.json",
+            "training_args.bin",
+            "rng_state*.pth",
+            "optimizer.pt",
+            "scheduler.pt",
+            "scaler.pt",
+        ),
+    )
+    return int(Path(chemin).name.rsplit("-", 1)[-1])
 
 
 def prochaine_version(dossier: Path, essai_technique: bool) -> str:
@@ -169,9 +222,6 @@ def _lancer(
         CrossEncoderTrainer,
         CrossEncoderTrainingArguments,
     )
-    from sentence_transformers.cross_encoder.evaluation import (
-        CrossEncoderRerankingEvaluator,
-    )
 
     from maintidoc.training.perte import PerteParGroupe
 
@@ -183,10 +233,15 @@ def _lancer(
     # Entropie croisée sur le positif et ses 7 négatifs difficiles, logits bruts :
     # la recette de bge-reranker, sans négatifs aléatoires, en un passage par lot.
     perte = PerteParGroupe(modele)
-    evaluateur = CrossEncoderRerankingEvaluator(
-        samples=validation, at_k=10, name="val", batch_size=16, write_csv=False
-    )
-    score_initial = evaluateur(modele)["val_ndcg@10"]
+    evaluateur = evaluateur_validation(validation)
+    # Pendant l'entraînement, les évaluations passent par l'autocast bf16 d'accelerate :
+    # le score du modèle de base est calculé de la même façon pour rester comparable.
+    with torch.autocast(
+        device_type=peripherique,
+        dtype=torch.bfloat16,
+        enabled=peripherique == "cuda",
+    ):
+        score_initial = float(evaluateur(modele)[METRIQUE.removeprefix("eval_")])
     entraineur = CrossEncoderTrainer(
         model=modele,
         args=CrossEncoderTrainingArguments(**args),
@@ -195,17 +250,15 @@ def _lancer(
         evaluator=evaluateur,
     )
     entraineur.train()
-    # load_best_model_at_end a rechargé le meilleur point avant cet enregistrement.
-    modele.save_pretrained(str(sortie / "modele"))
     etat = entraineur.state
-    meilleur = etat.best_model_checkpoint or ""
+    etape = conserver_meilleur_point(etat.best_model_checkpoint, sortie)
     shutil.rmtree(sortie / "points", ignore_errors=True)
     return {
         "parametres_entraines": entraines,
         "parametres_total": total,
         "score_val_initial": score_initial,
         "meilleur_score": etat.best_metric,
-        "meilleure_etape": int(meilleur.rsplit("-", 1)[-1]) if meilleur else None,
+        "meilleure_etape": etape,
         "etapes": etat.global_step,
         "historique": [ligne for ligne in etat.log_history if METRIQUE in ligne],
     }
@@ -223,11 +276,16 @@ def _commit() -> str | None:
 
 def entrainer(
     exemples: list[dict],
+    candidats_val: Callable[[list[dict]], list[tuple[dict, list[Document]]]],
     reglages: Reglages | None = None,
     essai_technique: bool = False,
     suivi: Callable[[str], None] = print,
 ) -> Path:
-    """Entraîne une nouvelle version et renvoie son dossier."""
+    """Entraîne une nouvelle version et renvoie son dossier.
+
+    candidats_val renvoie, pour les exemples de validation présents dans l'index, les
+    20 candidats de la recherche (voir evaluate.collecter_candidats).
+    """
     reglages = reglages or Reglages()
     parties = exemples_par_partie(exemples, essai_technique)
     if not parties["train"] or not parties["val"]:
@@ -237,7 +295,12 @@ def entrainer(
             "sur les exemples non vérifiés."
         )
     colonnes, ignores = colonnes_entrainement(parties["train"])
-    validation = echantillons_validation(parties["val"])
+    # Avant de créer la version : un service injoignable ne laisse pas de dossier vide.
+    validation = echantillons_validation(candidats_val(parties["val"]))
+    if not validation:
+        raise ValueError(
+            "Aucune question de validation ne porte sur un passage de l'index actif."
+        )
     racine = dossier_versions()
     version = prochaine_version(racine, essai_technique)
     sortie = racine / version
@@ -252,19 +315,34 @@ def entrainer(
     )
     debut = datetime.now(timezone.utc)
     resultat = _lancer(colonnes, validation, args, reglages, sortie)
+    depasse = resultat["meilleur_score"] > resultat["score_val_initial"]
+    if not depasse:
+        suivi(
+            "Attention : aucun point ne dépasse le modèle de base sur la validation "
+            f"({resultat['score_val_initial']:.4f})."
+        )
+    vus = parties["train"] + parties["val"]
     fiche = {
         "version": version,
         "essai_technique": essai_technique,
         "modele_de_base": config.RERANKER_MODEL,
         "reglages": asdict(reglages),
         "arguments": args,
-        "empreinte": empreinte(parties["train"] + parties["val"]),
+        "empreinte": empreinte(vus),
+        "empreinte_test": empreinte(parties["test"]),
+        # L'évaluation écarte tout exemple de test qui partage l'un de ces identifiants.
+        "vus": {
+            "ids": sorted(e["id"] for e in vus),
+            "elements": sorted(e["element"] for e in vus),
+            "groupes": sorted(e["groupe"] for e in vus),
+        },
         "exemples": {partie: len(liste) for partie, liste in parties.items()}
         | {"ignores": ignores},
         "commit": _commit(),
         "debut": debut.isoformat(timespec="seconds"),
         "fin": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         **resultat,
+        "depasse_la_base": depasse,
     }
     (sortie / "entrainement.json").write_text(
         json.dumps(fiche, ensure_ascii=False, indent=1), encoding="utf-8"
