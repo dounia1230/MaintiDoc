@@ -22,6 +22,9 @@ RACINE = Path(__file__).resolve().parents[1]
         "data/photos/photo.png",
         "data/figures/manuel/page_1_figure_1.png",
         "data/descriptions/cle.json",
+        # Jeu d'adaptation : il contient des extraits des manuels.
+        "data/datasets/reranker/exemples.jsonl",
+        "data/datasets/llamafactory/images/cle.png",
     ],
 )
 def test_donnees_locales_ignorees_par_git(chemin):
@@ -29,3 +32,11 @@ def test_donnees_locales_ignorees_par_git(chemin):
         ["git", "check-ignore", "-q", chemin], cwd=RACINE, check=False
     )
     assert resultat.returncode == 0, f"{chemin} n'est pas ignoré par Git"
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git absent")
+def test_gitkeep_des_datasets_versionne():
+    resultat = subprocess.run(
+        ["git", "check-ignore", "-q", "data/datasets/.gitkeep"], cwd=RACINE, check=False
+    )
+    assert resultat.returncode == 1

@@ -13,6 +13,8 @@ data/images/*
 !data/images/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
+data/datasets/*
+!data/datasets/.gitkeep
 # Dossiers d'avant la réorganisation, encore présents dans les anciens clones.
 data/manuels/
 data/photos/
