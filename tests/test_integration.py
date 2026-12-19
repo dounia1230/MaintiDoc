@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -13,13 +14,20 @@ from uuid import uuid4
 import httpx
 import pymupdf
 import pytest
+from fastapi.testclient import TestClient
 from langchain_mcp_adapters.client import MultiServerMCPClient
+from langgraph.checkpoint.memory import InMemorySaver
 from PIL import Image, ImageDraw
 from qdrant_client import QdrantClient
 
+from aides_mcp import serveur_maintenance
 from maintidoc import config
+from maintidoc.agents import graph
 from maintidoc.agents.graph import construire_graphe
+from maintidoc.api import main as api_main
+from maintidoc.database import maintenance as base_maintenance
 from maintidoc.mcp import client
+from maintidoc.security import comptes
 
 
 @pytest.mark.skipif(
@@ -141,3 +149,51 @@ def test_pdf_photo_bge_qdrant_mcp_langgraph(tmp_path, monkeypatch):
                         qdrant.delete_collection(collection.name)
             finally:
                 qdrant.close()
+
+
+GRAINE = Path(__file__).resolve().parents[1] / "data" / "maintenance" / "parc_demo.json"
+
+
+@pytest.mark.skipif(
+    os.getenv("RUN_MODEL_TESTS") != "1",
+    reason="Modèle d'analyse réel (Ollama) requis : RUN_MODEL_TESTS=1",
+)
+def test_maintenance_brouillon_approbation_et_second_clic(
+    tmp_path, monkeypatch, secret
+):
+    """API réelle, vraie clé, vrai serveur de maintenance et vrai modèle d'analyse."""
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    (tmp_path / "maintenance").mkdir()
+    shutil.copy(GRAINE, tmp_path / "maintenance" / "parc_demo.json")
+    cles = comptes.creer_comptes_demo()
+    entetes = {"Authorization": f"Bearer {cles['tech.casa']}"}
+    monkeypatch.setattr(graph, "MEMOIRE", InMemorySaver())
+    question = "IMP-CASA-01 fait des bourrages papier depuis ce matin"
+    with (
+        serveur_maintenance() as url,
+        TestClient(api_main.app, base_url=config.API_URL) as api,
+    ):
+        monkeypatch.setattr(client, "MAINTENANCE_MCP_URL", url)
+        reponse = api.post("/questions", json={"question": question}, headers=entetes)
+        assert reponse.status_code == 200, reponse.text
+        corps = reponse.json()
+        if corps["statut"] != "approbation_requise":
+            # Le modèle n'a pas jugé de ticket nécessaire : la réponse reste
+            # fondée sur l'historique de la graine.
+            assert "2026-10-30" in corps["reponse"]
+            return
+        brouillon = corps["brouillon"]
+        route = f"/conversations/{corps['conversation_id']}/approbation"
+        decision = {"decision": "approuver", "empreinte": brouillon["empreinte"]}
+        premier = api.post(route, json=decision, headers=entetes)
+        second = api.post(route, json=decision, headers=entetes)
+    assert premier.status_code == second.status_code == 200, premier.text
+    ticket = premier.json()["ticket"]
+    assert ticket["id"].startswith("T-") and ticket["equipement"] == "IMP-CASA-01"
+    # Le fil terminé renvoie le résultat enregistré : aucune seconde création.
+    assert second.json()["ticket"] == ticket
+    with base_maintenance.connexion() as conn:
+        enregistre = base_maintenance.ticket_par_brouillon(conn, brouillon["id"])
+    assert enregistre["id"] == ticket["id"]
+    assert enregistre["titre"] == brouillon["titre"]
+    assert enregistre["description"] == brouillon["description"]

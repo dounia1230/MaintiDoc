@@ -1,8 +1,8 @@
 # MAINTiDOC — Assistant documentaire multimodal et agentique
 
-Assistant documentaire local pour la maintenance : questions sur des manuels PDF, réponses avec références aux pages, recherche de figures à partir d'une photo et consultation d'un registre de garanties fictif.
+Assistant documentaire local pour la maintenance : questions sur des manuels PDF, réponses avec références aux pages, recherche de figures à partir d'une photo, consultation d'un registre de garanties fictif et tickets de maintenance créés seulement après approbation humaine, sur un parc simulé.
 
-L'architecture cible fournie pour MAINTiDOC s'adresse aux **techniciens et responsables de maintenance**. Elle prévoit une interface Web et des bots de messagerie, une API sécurisée, un RAG multimodal, un superviseur LangGraph et des outils MCP permettant de préparer des tickets soumis à validation humaine. Le dépôt contient actuellement le socle documentaire et un premier parcours agentique ; les composants restant à construire sont identifiés ci-dessous.
+L'architecture cible fournie pour MAINTiDOC s'adresse aux **techniciens et responsables de maintenance**. Elle prévoit une interface Web et des bots de messagerie, une API sécurisée, un RAG multimodal, un superviseur LangGraph et des outils MCP permettant de préparer des tickets soumis à validation humaine. Le dépôt contient actuellement le socle documentaire, le routage agentique et le workflow de maintenance avec approbation humaine ; les composants restant à construire sont identifiés ci-dessous.
 
 Cette version reprend les fonctionnalités déjà réalisées dans [Agentic-AI-MCP](https://github.com/dounia1230/Agentic-AI-MCP/tree/48781917a48a68ad1b34dc72036e5178f2e63b8b), avec **BGE-M3 à la place de Nomic** et **Qdrant à la place de PGVector**. Elle conserve LangChain, LangGraph, MCP, LlamaIndex/PyMuPDF, le VLM local et Streamlit.
 
@@ -14,6 +14,8 @@ Cette version reprend les fonctionnalités déjà réalisées dans [Agentic-AI-M
 - Orienter les demandes vers un agent documentaire ou un agent de garantie avec LangGraph.
 - Consulter un registre de garanties fictif, en lecture seule.
 - Piloter l'indexation et les questions documentaires via un serveur MCP Streamable HTTP.
+- Se connecter avec une clé de compte : rôles technicien et lecteur, droits par site.
+- Consulter l'historique et les tickets ouverts d'un équipement du parc simulé, puis créer un ticket seulement après l'approbation explicite du brouillon affiché.
 
 ## Architecture cible
 
@@ -152,18 +154,18 @@ flowchart TD
 
 | Couche du schéma | Présent dans le dépôt | Évolution prévue |
 | --- | --- | --- |
-| Clients | Streamlit pour les questions textuelles et l'import de manuels PDF ; client terminal avec recherche par photo | Bot Telegram ou Discord, consultation de l'historique de maintenance et validation des tickets |
-| API et sécurité | API FastAPI : questions, imports de manuels et de photos, indexation et état des services ; validation des fichiers ; appelant anonyme | FastAPI, authentification JWT/OAuth ou comptes locaux, rôles, permissions, comptes de messagerie associés et tokens d'approbation |
+| Clients | Streamlit avec connexion par clé, questions, import de manuels (techniciens) et carte de brouillon de ticket à approuver ; client terminal avec recherche par photo | Bot Telegram ou Discord |
+| API et sécurité | API FastAPI : questions, approbation des brouillons, imports de manuels et de photos, indexation et état des services ; validation des fichiers ; comptes locaux à clé hachée, rôles technicien et lecteur, sites ; jetons HMAC d'identité et d'approbation | Authentification JWT/OAuth, comptes de messagerie associés et permissions documentaires |
 | Ingestion | PyMuPDF/LlamaIndex, texte, tableaux, figures, pages et versions | OCR local pour les PDF scannés, métadonnées d'équipement et droits d'accès |
-| Orchestration | Routage LangGraph vers un agent documentaire ou de garantie | Gestion de conversation, planification, clarifications et interruption/reprise pour approbation humaine |
+| Orchestration | Routage LangGraph vers les agents documentaire, garantie et maintenance ; interruption et reprise pour l'approbation humaine | Gestion de conversation, planification et clarifications |
 | Vérification | Références documentaires conservées ; Pydantic utilisé pour le routage | Validation structurée des réponses, contrôle des références, incertitudes et demandes de clarification |
 | RAG multimodal | BGE-M3, BM25 français, Qdrant, descriptions VLM et similarité image-image CLIP | CLIP texte-image multilingue, filtres de permissions, fusion RRF et reranker adapté |
 | VLM | `qwen3.5:4b` via Ollama, pour décrire les figures pendant l'ingestion et générer les réponses textuelles | `Qwen2.5-VL-7B-Instruct` dans le schéma cible, avec analyse des photos dans le parcours de question |
-| MCP | Client et serveur documentaires avec `indexer_manuels` et `rag_multimodal` | Service de maintenance avec historique, tickets ouverts et création soumise à approbation |
-| Stockage | Qdrant pour les vecteurs et métadonnées ; fichiers et registre fictif en local ; caches de modèles locaux | PostgreSQL pour les données applicatives, MinIO pour les fichiers et versionnement des modèles |
+| MCP | Serveur documentaire (`indexer_manuels`, `rag_multimodal`) et serveur de maintenance simulé (`get_equipment_history`, `get_open_tickets`, `create_ticket`) avec leurs clients | Branchement sur une GMAO réelle |
+| Stockage | Qdrant pour les vecteurs et métadonnées ; SQLite pour le parc de maintenance simulé ; fichiers et registre fictif en local ; caches de modèles locaux | PostgreSQL pour les données applicatives, MinIO pour les fichiers et versionnement des modèles |
 | Évaluation et exploitation | Tests automatisés, dépendances verrouillées et Compose pour Qdrant | MLflow, conteneurisation complète, traces centralisées, Prometheus/Grafana et mesures de latence/ressources |
 
-Le chemin exécuté aujourd'hui est **Streamlit → API FastAPI → orchestrateur LangGraph → agent spécialisé → orchestrateur → fin** ; le client terminal appelle directement le graphe. L'agent documentaire utilise le client MCP puis le RAG ; l'agent de garantie consulte un registre JSON local en lecture seule. Chaque question démarre un nouvel état, sans mémoire conversationnelle transmise aux agents.
+Le chemin exécuté aujourd'hui est **Streamlit → API FastAPI → orchestrateur LangGraph → agent spécialisé → orchestrateur → fin** ; le client terminal appelle directement le graphe. L'agent documentaire utilise le client MCP puis le RAG ; l'agent de garantie consulte un registre JSON local en lecture seule. La branche maintenance passe par l'identification de l'équipement, le serveur MCP de maintenance et l'analyse, puis s'interrompt sur un brouillon jusqu'à la décision du technicien. Chaque question démarre un nouvel état, sans mémoire conversationnelle transmise aux agents ; seule l'attente d'une approbation garde un état.
 
 ### Modèles et fine-tuning
 
@@ -176,9 +178,9 @@ Le chemin exécuté aujourd'hui est **Streamlit → API FastAPI → orchestrateu
 
 Le fine-tuning prévu porte sur le **reranker multilingue**. La feuille de route demande **800 à 1 500 exemples vérifiés**, puis une comparaison **sans reranker / avec reranker initial / avec reranker adapté**, mesurée avec **nDCG@5 et MRR@10**. Le reranker adapté doit être versionné ; MLflow est prévu dans l'architecture pour suivre ces expériences. BGE-M3 et le VLM remplissent des rôles distincts de ce classement.
 
-### Workflow de maintenance prévu
+### Workflow de maintenance
 
-Le superviseur doit consulter `get_equipment_history(equipment_id)` et `get_open_tickets(equipment_id)`, puis proposer un brouillon si un ticket est nécessaire. Le workflow s'interrompt pour une approbation humaine explicite. Le serveur vérifie les permissions et un token associé au contenu exact et à l'utilisateur avant d'accepter `create_ticket(equipment_id, title, description, approval_token)`. L'idempotence doit empêcher les créations en double, et une annulation doit abandonner l'action en attente. Ces outils de maintenance restent à implémenter.
+Le superviseur consulte `get_equipment_history(equipment_id)` et `get_open_tickets(equipment_id)`, puis propose un brouillon si un ticket est nécessaire. Le workflow s'interrompt pour une approbation humaine explicite. Le serveur vérifie les permissions et un jeton associé au contenu exact et à l'utilisateur avant d'accepter `create_ticket(equipment_id, title, description, approval_token)`. L'idempotence empêche les créations en double, et une annulation abandonne l'action en attente. Le graphe, les règles de sécurité et le scénario de démonstration sont décrits dans [Étape 3 : maintenance et approbation](#étape-3--maintenance-et-approbation).
 
 ### Rôle des stockages dans la cible
 
@@ -217,6 +219,8 @@ maintidoc/
 │   ├── images/           photos fournies par les utilisateurs
 │   ├── processed/        figures extraites et descriptions visuelles en cache
 │   ├── datasets/         jeux de données d'évaluation et d'adaptation
+│   ├── maintenance/      parc_demo.json, graine du parc simulé (base SQLite locale exclue de Git)
+│   ├── securite/         comptes.json, empreintes des clés (exclu de Git)
 │   └── garanties.json    registre de garanties fictif
 ├── src/maintidoc/
 │   ├── config.py         modèles, adresses des services et dossiers de données
@@ -225,11 +229,11 @@ maintidoc/
 │   ├── retrieval/        vector_store, retriever, rag, figures, fusion, reranker
 │   ├── models/           vlm (génération et description d'images), qwen_vl (Qwen2.5-VL local)
 │   ├── training/         dataset, negatifs, verification, exports, train, perte, evaluate, cli
-│   ├── agents/           state, nodes, graph, garantie
-│   ├── mcp/              server, tools, client
+│   ├── agents/           state, nodes, graph, garantie, maintenance
+│   ├── mcp/              server, tools, client, maintenance_serveur, maintenance_outils
 │   ├── api/              main (FastAPI), client (HTTP), schemas
-│   ├── security/         identite (appelant anonyme)
-│   └── database/*
+│   ├── security/         identite, comptes, jetons
+│   └── database/         maintenance (SQLite du parc simulé)
 ├── clients/              streamlit_app, cli, telegram_bot*
 ├── tests/
 ├── notebooks/
@@ -260,12 +264,16 @@ maintidoc/
 | `training/evaluate_qwen_vl.py` | Comparaison 3B, 3B + LoRA et 7B : JSON valide, citations, langue, clarification |
 | `training/depot.py` | Commit et état de l'arbre de travail enregistrés avec chaque entraînement |
 | `mcp/server.py`, `mcp/tools.py` | Serveur MCP et outils documentaires |
-| `mcp/client.py` | Client MCP, indexation à distance et messages d'erreur |
-| `api/main.py` | API FastAPI : `/health`, `/questions`, `/documents`, `/photos`, `/index` |
-| `api/client.py` | Client HTTP de l'API, utilisé par Streamlit et les futurs bots |
-| `api/schemas.py` | Schéma de réponse partagé par l'API et l'export LLaMA-Factory |
-| `security/identite.py` | Identité de l'appelant, anonyme en attendant les comptes |
-| `agents/` | État, nœuds, graphe LangGraph et registre de garanties fictif |
+| `mcp/maintenance_serveur.py`, `mcp/maintenance_outils.py` | Serveur MCP de maintenance simulé : identité signée, droits par site, création de ticket avec jeton et idempotence |
+| `mcp/client.py` | Clients MCP documentaire et de maintenance, indexation à distance et messages d'erreur |
+| `database/maintenance.py` | Base SQLite du parc simulé, initialisée depuis `data/maintenance/parc_demo.json` |
+| `api/main.py` | API FastAPI : `/health`, `/moi`, `/questions`, `/conversations/{id}/approbation`, `/documents`, `/photos`, `/index` |
+| `api/client.py` | Client HTTP de l'API, avec la clé du compte, utilisé par Streamlit et les futurs bots |
+| `api/schemas.py` | Schémas de réponse (brouillon, ticket) partagés par l'API et l'export LLaMA-Factory |
+| `security/identite.py` | Compte de l'appelant (clé `Bearer`) et rôle technicien exigé |
+| `security/comptes.py` | Comptes de démonstration et commande `maintidoc-comptes` |
+| `security/jetons.py` | Assertions d'identité et jetons d'approbation HMAC, empreinte d'un brouillon |
+| `agents/` | État, nœuds, graphe LangGraph, branche maintenance et registre de garanties fictif |
 | `clients/streamlit_app.py`, `clients/cli.py` | Interface Streamlit et client terminal |
 | `tests/` | Tests applicatifs, stockage Qdrant et intégration avec modèles réels |
 
@@ -278,6 +286,8 @@ Prérequis : Python 3.11+, [uv](https://docs.astral.sh/uv/), [Ollama](https://ol
 ```powershell
 uv sync --locked
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+uv run python -c "import secrets; print(secrets.token_urlsafe(32))"   # à copier dans .env : MAINTIDOC_SECRET=…
+uv run maintidoc-comptes init                                          # comptes de démonstration ; clés affichées une seule fois
 docker compose up -d qdrant
 ollama pull bge-m3
 ollama pull qwen3.5:4b
@@ -299,6 +309,8 @@ Sous Windows et Linux, `uv sync` installe PyTorch avec CUDA 13.2 (index `pytorch
 | `QDRANT_API_KEY` | Vide pour le serveur local ; facultative pour un serveur configuré |
 | `QDRANT_PREFIX` | `maintidoc`, espace de noms des collections |
 | `MCP_URL` | `http://127.0.0.1:24001/mcp` |
+| `MAINTENANCE_MCP_URL` | `http://127.0.0.1:24002/mcp`, serveur MCP de maintenance |
+| `MAINTIDOC_SECRET` | Secret HMAC partagé par l'API et le serveur de maintenance, 32 caractères au moins ; jamais commité |
 | `API_URL` | `http://127.0.0.1:8010`, adresse de l'API pour Streamlit et `maintidoc-api` |
 
 Le modèle de chat doit prendre en charge les outils et les sorties JSON. Le modèle de vision doit accepter les images. Tout changement de modèle ou de dimension exige une nouvelle ingestion. Les dépendances Python exactes sont conservées dans `uv.lock`.
@@ -309,13 +321,16 @@ Lancer chaque service dans son propre terminal, dans cet ordre :
 
 ```powershell
 uv run maintidoc-mcp                            # serveur MCP documentaire
+uv run maintidoc-maintenance                    # serveur MCP de maintenance (parc simulé)
 uv run maintidoc-api                            # API FastAPI
 uv run streamlit run clients/streamlit_app.py   # interface Web
 ```
 
-Ouvrir **http://127.0.0.1:8503**. La documentation interactive de l'API est sur http://127.0.0.1:8010/docs et `GET /health` indique si Ollama, Qdrant et MCP répondent. Le tableau de bord Qdrant est disponible sur http://127.0.0.1:6333/dashboard. Les ports MCP `24001`, API `8010` et Streamlit `8503` évitent les ports par défaut déjà utilisés par d'autres applications locales.
+Ouvrir **http://127.0.0.1:8503**. La documentation interactive de l'API est sur http://127.0.0.1:8010/docs et `GET /health` indique si Ollama, Qdrant et MCP répondent. Le tableau de bord Qdrant est disponible sur http://127.0.0.1:6333/dashboard. Les ports MCP `24001` et `24002`, API `8010` et Streamlit `8503` évitent les ports par défaut déjà utilisés par d'autres applications locales.
 
 Streamlit n'appelle que l'API. L'API appelle le graphe LangGraph pour les questions et le serveur MCP pour l'indexation.
+
+Se connecter d'abord avec une clé de compte dans la barre latérale. L'import et l'indexation des PDF sont réservés aux techniciens :
 
 1. Sélectionner un PDF dans la barre latérale.
 2. Cliquer sur **Indexer les PDF** pour enregistrer le PDF sélectionné et lancer l'indexation. Le bouton **Importer le fichier** permet de l'enregistrer pour l'indexer plus tard.
@@ -343,8 +358,123 @@ Exemples de questions, selon les documents importés :
 - « Comment retirer un bourrage papier sur mon Epson ET-2850 ? Cite les pages utilisées. »
 - « Quelle capacité de chargement figure dans le tableau du manuel ? »
 - « Mon appareil PX200-0042 est-il sous garantie ? »
+- « Historique de IMP-CASA-01 »
 
 Chaque question est indépendante. Le registre de garantie est fictif et consulté en lecture seule. Les images affichées proviennent des manuels ; une ressemblance visuelle ne suffit pas à établir un diagnostic.
+
+## Étape 3 : maintenance et approbation
+
+Un technicien cite un équipement du parc, par exemple `IMP-CASA-01`. L'assistant consulte son historique et ses tickets ouverts par un second serveur MCP, puis propose un brouillon de ticket si le problème signalé n'est couvert par aucun ticket ouvert. Le ticket n'est créé qu'après un clic sur **Approuver**, par le compte qui a reçu le brouillon, sur le contenu exact affiché.
+
+Le parc, l'historique et les tickets sont **simulés**. `data/maintenance/parc_demo.json` sert de graine à une base SQLite locale (`data/maintenance/maintenance.sqlite`, exclue de Git) ; `uv run maintidoc-maintenance --reinitialiser` la reconstruit.
+
+### Graphe LangGraph
+
+Le diagramme est la sortie exacte de `construire_graphe().get_graph().draw_mermaid()` ; un test vérifie qu'il reste à jour.
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	orchestrateur(orchestrateur)
+	agent_documentaire(agent_documentaire)
+	agent_garantie(agent_garantie)
+	identifier_equipement(identifier_equipement)
+	consulter_maintenance(consulter_maintenance)
+	analyser_demande(analyser_demande)
+	attendre_approbation(attendre_approbation)
+	enregistrer_ticket(enregistrer_ticket)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> orchestrateur;
+	agent_documentaire --> orchestrateur;
+	agent_garantie --> orchestrateur;
+	analyser_demande -.-> attendre_approbation;
+	analyser_demande -.-> orchestrateur;
+	attendre_approbation -.-> enregistrer_ticket;
+	attendre_approbation -.-> orchestrateur;
+	consulter_maintenance -.-> analyser_demande;
+	consulter_maintenance -.-> orchestrateur;
+	enregistrer_ticket -.-> attendre_approbation;
+	enregistrer_ticket -.-> orchestrateur;
+	identifier_equipement -.-> consulter_maintenance;
+	identifier_equipement -.-> orchestrateur;
+	orchestrateur -. &nbsp;fin&nbsp; .-> __end__;
+	orchestrateur -. &nbsp;documentation&nbsp; .-> agent_documentaire;
+	orchestrateur -. &nbsp;garantie&nbsp; .-> agent_garantie;
+	orchestrateur -. &nbsp;maintenance&nbsp; .-> identifier_equipement;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
+```
+
+| Nœud | Condition | Suivant |
+| --- | --- | --- |
+| `orchestrateur` | Un identifiant d'équipement figure dans la question (sans appel au modèle), ou le routeur choisit « maintenance » | `identifier_equipement` |
+| `orchestrateur` | Le routeur choisit « documentation » ou « garantie » | `agent_documentaire` ou `agent_garantie` |
+| `orchestrateur` | Une réponse est prête | fin |
+| `identifier_equipement` | Aucun compte (client terminal), aucun ou plusieurs identifiants : message ou demande de précision | `orchestrateur` |
+| `identifier_equipement` | Un seul identifiant, normalisé en majuscules | `consulter_maintenance` |
+| `consulter_maintenance` | Équipement inconnu, site non autorisé ou serveur injoignable : message d'erreur | `orchestrateur` |
+| `consulter_maintenance` | Historique et tickets ouverts lus | `analyser_demande` |
+| `analyser_demande` | Brouillon proposé : compte technicien, ticket nécessaire, aucun ticket ouvert ne couvre le problème | `attendre_approbation` |
+| `analyser_demande` | Simple consultation, ticket déjà ouvert, compte lecteur ou analyse inexploitable | `orchestrateur` |
+| `attendre_approbation` | Interruption (`interrupt`) ; reprise avec une approbation et son jeton signé | `enregistrer_ticket` |
+| `attendre_approbation` | Reprise avec une annulation | `orchestrateur` |
+| `enregistrer_ticket` | Ticket créé, ou déjà créé pour ce brouillon | `orchestrateur` |
+| `enregistrer_ticket` | Échec de création : erreur affichée, même brouillon | `attendre_approbation` |
+
+### Règles de sécurité
+
+- **Comptes** : `uv run maintidoc-comptes init` crée trois comptes de démonstration et affiche leurs clés une seule fois. `data/securite/comptes.json` (exclu de Git) n'en garde que l'empreinte SHA-256. Chaque route de l'API exige l'en-tête `Authorization: Bearer <clé>`.
+- **Identité transmise au serveur de maintenance** : l'API signe pour chaque appel une assertion d'identité HMAC valable 5 minutes, avec `MAINTIDOC_SECRET`. Le serveur la vérifie et relit le rôle et les sites dans le fichier de comptes : un appelant ne peut ni se déclarer technicien ni changer de site.
+- **Droits par site et par rôle** : un compte ne lit que les équipements de ses sites. Seul un technicien reçoit un brouillon, l'approuve et crée un ticket ; l'import de PDF et l'indexation lui sont aussi réservés.
+- **Jeton lié au contenu** : au clic, l'API vérifie le propriétaire du brouillon, son empreinte (SHA-256 de l'équipement, du titre et de la description) et son expiration (15 minutes), puis signe un jeton d'approbation valable 2 minutes. `create_ticket` refuse un jeton émis pour un autre utilisateur, un autre équipement ou un autre contenu.
+- **Idempotence** : un brouillon donne au plus un ticket, grâce à une contrainte d'unicité en base. Un second clic, ou deux clics simultanés, renvoient le même ticket.
+- **Modèle sans outil d'action** : le modèle analyse seulement l'historique, transmis comme données non fiables. Le code appelle les outils de lecture, et seul le nœud exécuté après l'approbation appelle `create_ticket`.
+
+### Démarrage
+
+1. Renseigner `MAINTIDOC_SECRET` dans `.env` (32 caractères au moins) et créer les comptes, comme dans [Installation du prototype actuel](#installation-du-prototype-actuel). `uv run maintidoc-comptes init --remplacer` émet de nouvelles clés.
+2. Lancer `uv run maintidoc-maintenance` (port 24002), avec les autres services de [Démarrer l'application](#démarrer-lapplication).
+3. Ouvrir Streamlit et se connecter avec une clé dans la barre latérale.
+
+| Compte | Rôle | Sites |
+| --- | --- | --- |
+| `tech.casa` | technicien | CASA |
+| `tech.rabat` | technicien | RABAT |
+| `lecteur.casa` | lecteur | CASA |
+
+Le client terminal ne traite pas la maintenance : une demande qui cite un équipement y reçoit un message qui renvoie vers Streamlit.
+
+### Scénario de démonstration (L3.6)
+
+Sur une base neuve, dans Streamlit :
+
+1. Se connecter avec la clé de `tech.casa`.
+2. « Historique de IMP-CASA-01 » : les dernières interventions et l'absence de ticket ouvert s'affichent, sans brouillon.
+3. « IMP-CASA-02 fait des bourrages papier » : le ticket T-0001 déjà ouvert est signalé, sans nouveau brouillon.
+4. « IMP-CASA-01 fait des bourrages papier depuis ce matin » : un brouillon s'affiche. **Approuver** crée le ticket T-0004 et les boutons disparaissent.
+5. Second clic : rejouer une approbation par l'API renvoie le même ticket, comme ci-dessous.
+6. Une nouvelle demande sur un autre problème, par exemple « IMP-CASA-01 laisse des traces d'encre sur les pages », produit un brouillon. **Annuler** répond « Brouillon annulé : aucun ticket créé. »
+7. « Historique de IMP-RABAT-01 » est refusé à `tech.casa` (site non autorisé). Connecté ensuite avec `lecteur.casa`, l'import de PDF est masqué et une panne signalée ne produit aucun brouillon : la réponse demande de passer par un technicien du site.
+
+Pour l'étape 5, dans PowerShell, avec la clé de `tech.casa` :
+
+```powershell
+$entetes = @{ Authorization = "Bearer <clé de tech.casa>" }
+$question = @{ question = "POM-CASA-01 vibre fortement depuis ce matin" } | ConvertTo-Json
+$r = Invoke-RestMethod -Method Post http://127.0.0.1:8010/questions -Headers $entetes -ContentType "application/json" -Body $question
+$decision = @{ decision = "approuver"; empreinte = $r.brouillon.empreinte } | ConvertTo-Json
+$url = "http://127.0.0.1:8010/conversations/$($r.conversation_id)/approbation"
+(Invoke-RestMethod -Method Post $url -Headers $entetes -ContentType "application/json" -Body $decision).ticket
+(Invoke-RestMethod -Method Post $url -Headers $entetes -ContentType "application/json" -Body $decision).ticket   # même ticket
+```
+
+Les décisions « ticket nécessaire » et « ticket déjà ouvert » viennent du modèle d'analyse : si aucun brouillon n'apparaît, reformuler la demande. Les contrôles d'accès, d'empreinte, d'expiration et d'idempotence ne dépendent pas du modèle.
 
 ## Utilisation en terminal
 
@@ -449,16 +579,18 @@ Les étapes ci-dessous reprennent la feuille de route pédagogique. Les tests te
 | --- | --- | --- |
 | 1 — RAG documentaire | Extraction, découpage, métadonnées, BGE-M3, Qdrant, LangChain, API FastAPI et Streamlit | Corpus autorisé de 30 à 50 documents sur deux familles, permissions documentaires, OCR si nécessaire et validation du corpus |
 | 2 — Multimodalité et fine-tuning | Figures décrites par VLM, tableaux, schémas et recherche par photo CLIP ; outils du jeu d'adaptation (génération bilingue, quasi-doublons, négatifs filtrés, vérification, exports reranker et LLaMA-Factory) et schéma de réponse avec incertitude et clarification | Recherche texte-image multilingue, vérification de 800 à 1 500 exemples, adaptation et comparaison nDCG@5/MRR@10 sur ces exemples vérifiés (la chaîne `maintidoc-reranker` est prête), branchement du reranker dans le RAG, remplissage de l'incertitude et de la clarification par l'agent |
-| 3 — Agentique et MCP | Routage LangGraph, client/serveur MCP documentaire et agent garantie | Historique de maintenance, tickets ouverts, brouillons, création après approbation liée au contenu et à l'utilisateur, autorisations et idempotence |
-| 4 — Intégration et déploiement | Client Streamlit, dépendances verrouillées, Compose pour Qdrant et tests applicatifs | Bot Telegram/Discord, identités, PostgreSQL/MinIO, MLflow, monitoring, conteneurisation complète, tests d'injection/accès/approbation, environ 150 scénarios, mesures et démonstration finale |
+| 3 — Agentique et MCP | Routage LangGraph, client/serveur MCP documentaire, agent garantie ; serveur MCP de maintenance simulé (historique, tickets ouverts, création), brouillons, interruption pour une approbation liée au contenu et à l'utilisateur, comptes et droits par site et rôle, idempotence, scénario de démonstration | Mémoire d'approbation persistante, modification d'un brouillon, données de maintenance réelles, évaluation de l'analyse du modèle et tests d'injection |
+| 4 — Intégration et déploiement | Client Streamlit, dépendances verrouillées, Compose pour Qdrant et tests applicatifs | Bot Telegram/Discord, identités fédérées (JWT/OAuth), PostgreSQL/MinIO, MLflow, monitoring, conteneurisation complète, tests d'injection/accès/approbation, environ 150 scénarios, mesures et démonstration finale |
 
-Le registre de garanties fictif est un complément ; il ne remplace pas l'historique de maintenance demandé.
+Le registre de garanties fictif est un complément ; l'historique de maintenance demandé par la feuille de route est fourni par le serveur de maintenance simulé.
 
 ## Limites
 
 Chaque question démarre un nouvel état : l'historique affiché par Streamlit n'est pas une mémoire conversationnelle. L'OCR des PDF scannés et la reconstruction des tableaux sans bordures ne sont pas implémentés.
 
-Les fichiers importés sont validés et confinés aux répertoires locaux. Les extraits et les images sont traités comme des données non fiables dans les prompts ; la résistance aux injections reste à évaluer. Les identités applicatives, droits documentaires par utilisateur, tickets et approbations humaines ne sont pas encore implémentés. `.env`, les documents importés et les données Qdrant restent exclus de Git.
+Les fichiers importés sont validés et confinés aux répertoires locaux. Les extraits et les images sont traités comme des données non fiables dans les prompts ; la résistance aux injections reste à évaluer. Les droits documentaires par utilisateur ne sont pas encore implémentés : tout compte interroge tous les manuels indexés. `.env`, les documents importés et les données Qdrant restent exclus de Git.
+
+Les fils en attente d'approbation sont gardés en mémoire par l'API : un redémarrage les perd, et une approbation reçoit alors « reposez la question ». Un ticket déjà créé reste en base. Un brouillon ne se modifie pas avant l'approbation : l'annuler puis reformuler la demande. Actualiser la page Streamlit (F5) ouvre une nouvelle session : il faut se reconnecter, et le brouillon affiché est perdu ; il expire au bout de 15 minutes sans créer de ticket. Les clés de démonstration n'expirent pas et les données de maintenance sont simulées.
 
 Les descriptions visuelles peuvent être imprécises et une ressemblance ne suffit pas à établir un diagnostic. Le système ne pilote aucun équipement et ne remplace pas un technicien habilité.
 
