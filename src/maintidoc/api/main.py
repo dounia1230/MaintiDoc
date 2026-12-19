@@ -112,7 +112,9 @@ async def poser_question(demande: Question, utilisateur: Identite):
     try:
         resultat = await interroger(demande.question, demande.photo_reference)
     except Exception as erreur:
-        raise HTTPException(status_code=503, detail=message_erreur(erreur)) from erreur
+        raise HTTPException(
+            status_code=503, detail=message_erreur(erreur, "question")
+        ) from erreur
     figures = [
         {
             "legende": figure["legende"],

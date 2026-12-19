@@ -261,3 +261,24 @@ def test_api_injoignable_donne_la_commande_de_demarrage(
     monkeypatch.setattr(api_client, "_client", client)
     with pytest.raises(api_client.ErreurAPI, match=message):
         api_client.documents_indexes()
+
+
+@pytest.mark.parametrize(
+    "erreur",
+    [
+        httpx.ReadTimeout("timed out"),
+        ExceptionGroup("TaskGroup", [httpx.ReadTimeout("timed out")]),
+    ],
+)
+def test_delai_depasse_sur_une_question_ne_parle_pas_d_indexation(
+    api, monkeypatch, erreur
+):
+    async def interroger(question, photo_reference=""):
+        raise erreur
+
+    monkeypatch.setattr(api_main, "interroger", interroger)
+    reponse = api.client.post("/questions", json={"question": "E02 ?"})
+    assert reponse.status_code == 503
+    assert "indexation" not in reponse.json()["detail"]
+    assert "délai d'attente" in reponse.json()["detail"]
+    assert "TaskGroup" not in reponse.json()["detail"]

@@ -20,12 +20,22 @@ async def outil_distant(nom: str):
     return next(outil for outil in outils if outil.name == nom)
 
 
-def message_erreur(erreur):
-    """Afficher la cause utile, y compris dans les groupes d'erreurs asynchrones."""
+def message_erreur(erreur, operation="indexation"):
+    """Afficher la cause utile, y compris dans les groupes d'erreurs asynchrones.
+
+    operation vaut "indexation" ou "question" : seul le conseil en cas de délai dépassé change.
+    """
     if isinstance(erreur, BaseExceptionGroup):
-        messages = dict.fromkeys(message_erreur(cause) for cause in erreur.exceptions)
+        messages = dict.fromkeys(
+            message_erreur(cause, operation) for cause in erreur.exceptions
+        )
         return "\n".join(messages)
     if isinstance(erreur, (httpx.TimeoutException, TimeoutError)):
+        if operation == "question":
+            return (
+                "Le délai d'attente est dépassé pendant la préparation de la réponse : "
+                "le modèle local ou le serveur MCP est occupé. Réessayez dans quelques instants."
+            )
         return (
             "Le délai d'attente de la connexion MCP est dépassé. L'indexation peut "
             "continuer côté serveur : attendez sa fin avant de la relancer."
