@@ -13,7 +13,13 @@ from pydantic import BaseModel, StringConstraints
 from qdrant_client.http.exceptions import ApiException
 
 from maintidoc.agents.graph import interroger
-from maintidoc.config import API_URL, MCP_URL, OLLAMA_URL, QDRANT_URL
+from maintidoc.config import (
+    API_URL,
+    LONGUEUR_MAX_QUESTION,
+    MCP_URL,
+    OLLAMA_URL,
+    QDRANT_URL,
+)
 from maintidoc.ingestion import uploads
 from maintidoc.ingestion.uploads import trouver_photo
 from maintidoc.mcp.client import indexer_manuels, message_erreur
@@ -30,7 +36,10 @@ Identite = Annotated[Utilisateur, Depends(utilisateur_courant)]
 
 class Question(BaseModel):
     question: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+        str,
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=LONGUEUR_MAX_QUESTION
+        ),
     ]
     photo_reference: str = ""
 
