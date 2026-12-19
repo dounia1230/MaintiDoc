@@ -255,6 +255,7 @@ maintidoc/
 | `retrieval/fusion.py`, `retrieval/reranker.py` | Fusion RRF et scores du reranker de base `bge-reranker-v2-m3` |
 | `training/` | Jeu d'adaptation du reranker : génération, négatifs, vérification, exports et commande `maintidoc-dataset` |
 | `training/train.py`, `training/evaluate.py` | Fine-tuning versionné du reranker et comparaison nDCG@5/MRR@10 (commande `maintidoc-reranker`) |
+| `training/vlm.py` | Adaptation LoRA de Qwen2.5-VL 4 bits sur l'export LLaMA-Factory (script `train_qwen_vl_local.py`) |
 | `mcp/server.py`, `mcp/tools.py` | Serveur MCP et outils documentaires |
 | `mcp/client.py` | Client MCP, indexation à distance et messages d'erreur |
 | `api/main.py` | API FastAPI : `/health`, `/questions`, `/documents`, `/photos`, `/index` |
@@ -360,9 +361,10 @@ uv run maintidoc-dataset generer --famille imprimante --source "epson*"   # ques
 uv run maintidoc-dataset verifier --par "Votre nom"                       # vérification humaine, reprise possible
 uv run maintidoc-dataset negatifs                                         # après des corrections de questions
 uv run maintidoc-dataset exporter                                         # exports reranker et LLaMA-Factory
+uv run maintidoc-dataset exporter --essai-technique                       # idem avec les exemples non vérifiés
 ```
 
-`generer` lit l'index actif dans Qdrant et interroge Ollama. Le reranker de base `BAAI/bge-reranker-v2-m3` est téléchargé depuis Hugging Face au premier calcul de négatifs. `data/datasets/reranker/exemples.jsonl` est la source de vérité ; il est enregistré après chaque élément. `--elements` (200 par défaut) est le nombre d'éléments visé pour la famille et les sources : relancer la même commande après une interruption complète le lot, puis calcule les négatifs manquants. Une seule commande à la fois modifie le jeu (fichier `exemples.verrou`) ; `exporter` peut tourner pendant les autres. Les candidats écartés comme faux négatifs sont journalisés dans `ecartes.jsonl`. Seuls les exemples validés sont exportés. Rien de `data/datasets/` n'est versionné.
+`generer` lit l'index actif dans Qdrant et interroge Ollama. Le reranker de base `BAAI/bge-reranker-v2-m3` est téléchargé depuis Hugging Face au premier calcul de négatifs. `data/datasets/reranker/exemples.jsonl` est la source de vérité ; il est enregistré après chaque élément. `--elements` (200 par défaut) est le nombre d'éléments visé pour la famille et les sources : relancer la même commande après une interruption complète le lot, puis calcule les négatifs manquants. Une seule commande à la fois modifie le jeu (fichier `exemples.verrou`) ; `exporter` peut tourner pendant les autres. Les candidats écartés comme faux négatifs sont journalisés dans `ecartes.jsonl`. Seuls les exemples validés sont exportés, sauf avec `--essai-technique`, qui ajoute les exemples à vérifier dans `data/datasets/essai-technique/` ; `export.json` indique de quel export il s'agit. Rien de `data/datasets/` n'est versionné.
 
 ### Fine-tuning et évaluation du reranker
 
@@ -373,6 +375,16 @@ uv run maintidoc-reranker entrainer --essai-technique        # essai de la chaî
 ```
 
 `entrainer` adapte `bge-reranker-v2-m3` sur la partie train (une question, son positif et 7 négatifs ; softmax sur le groupe) : AdamW 8 bits, bf16, points de contrôle d'activation et table du vocabulaire gelée pour tenir dans 8 Go de GPU, 2 epochs à 2e-5. Le meilleur point est choisi sur la partie val avec le protocole du test (MRR@10 sur les 20 candidats de la recherche) : les négatifs filtrés seuls ne départagent rien, le modèle de base y obtient déjà la note maximale. `entrainement.json` indique si un point dépasse le modèle de base. Chaque version est enregistrée dans `data/modeles/reranker/<version>/` avec `entrainement.json` (réglages, empreintes SHA-256 des exemples, identifiants des exemples vus, commit, scores de validation). `entrainer` et `evaluer` nécessitent Qdrant et Ollama. MLflow est utilisé s'il est installé. `evaluer` reclasse, pour chaque question de test, les 20 premiers candidats de la recherche BM25 + BGE-M3 fusionnée par RRF, et compare sans reranker, reranker de base et reranker adapté (nDCG@5, MRR@10, recall@20 de la recherche, par langue et par famille) dans `evaluation.md` et `evaluation.json`. Un exemple de test dont le passage ou le groupe a servi à l'entraînement est écarté. Une version `essai-technique-NNN` inclut des exemples non vérifiés : ses chiffres ne servent pas au rapport. `data/modeles/` n'est pas versionné.
+
+### Adaptation LoRA de Qwen2.5-VL
+
+```powershell
+# Test rapide (20 pas), puis entraînement complet
+uv run python train_qwen_vl_local.py --model unsloth/Qwen2.5-VL-3B-Instruct-bnb-4bit --out outputs/maintidoc-qwen25vl-3b-lora --train data/datasets/llamafactory --max_steps 20
+uv run python train_qwen_vl_local.py --model unsloth/Qwen2.5-VL-3B-Instruct-bnb-4bit --out outputs/maintidoc-qwen25vl-3b-lora --train data/datasets/llamafactory
+```
+
+Le script (`maintidoc.training.vlm`) lit l'export LLaMA-Factory (`--train` : le dossier ou `maintidoc_train.json` ; la validation voisine est prise par défaut). Le modèle 4 bits reste gelé : des adaptateurs LoRA (rang 16) s'entraînent sur l'attention et les MLP du modèle de langue, pas sur la tour de vision. La perte ne porte que sur la réponse JSON, et les logits ne sont calculés que pour elle, ce qui tient dans 8 Go. Une conversation par passage, 8 par pas, 2 epochs à 2e-4 ; images limitées à 512 jetons visuels ; une conversation de plus de 4 096 jetons est écartée plutôt que tronquée. Le meilleur point est choisi sur la perte de validation. `--out` reçoit les adaptateurs, le processeur et `entrainement.json` (export d'origine, empreintes SHA-256 des fichiers, réglages, commit, pertes). Le paquet Unsloth n'est pas nécessaire : le modèle `…-bnb-4bit` se charge avec transformers, peft et bitsandbytes. `outputs/` n'est pas versionné.
 
 ## Vérification et dépannage
 

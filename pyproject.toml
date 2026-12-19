@@ -30,6 +30,7 @@ dependencies = [
     "torch>=2.15.0",
     "torchvision>=0.29.1",
     "bitsandbytes>=0.51 ; sys_platform != 'darwin'",
+    "peft>=0.17",
 ]
 
 [project.scripts]

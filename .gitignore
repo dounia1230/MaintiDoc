@@ -21,3 +21,6 @@ data/manuels/
 data/photos/
 data/figures/
 data/descriptions/
+
+# Adaptateurs entraînés localement (train_qwen_vl_local.py).
+outputs/

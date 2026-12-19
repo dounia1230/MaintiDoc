@@ -26,6 +26,8 @@ RACINE = Path(__file__).resolve().parents[1]
         "data/datasets/reranker/exemples.jsonl",
         "data/datasets/llamafactory/images/cle.png",
         "data/modeles/reranker/essai-technique-001/modele/model.safetensors",
+        "data/datasets/essai-technique/llamafactory/maintidoc_train.json",
+        "outputs/maintidoc-qwen25vl-3b-lora/adapter_model.safetensors",
     ],
 )
 def test_donnees_locales_ignorees_par_git(chemin):
