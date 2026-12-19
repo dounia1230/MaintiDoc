@@ -162,6 +162,7 @@ def test_ecriture_atomique_utf8(donnees):
 def test_generer_lot_ecrit_les_champs_et_reprend(monkeypatch, donnees):
     simuler_modele(monkeypatch, [BONNES] * 2)
     elements = [element("Remplissez le réservoir noir " * 8, page=3), figure(4)]
+
     def lancer():
         return dataset.generer_lot(
             elements,
