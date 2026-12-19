@@ -193,3 +193,11 @@ def test_indexation_affiche_le_message_de_l_api(interface, monkeypatch):
     app.button(key="indexer").click().run()
     assert not app.exception
     assert "Serveur MCP injoignable" in app.error[0].value
+
+
+def test_saisie_limitee_a_la_longueur_acceptee_par_l_api(interface):
+    from maintidoc import config
+
+    app, _ = interface
+    assert config.LONGUEUR_MAX_QUESTION == 2000
+    assert app.chat_input[0].proto.max_chars == config.LONGUEUR_MAX_QUESTION

@@ -6,6 +6,7 @@ import streamlit as st
 from PIL import Image
 
 from maintidoc.api import client as api
+from maintidoc.config import LONGUEUR_MAX_QUESTION
 
 
 def afficher_message(message):
@@ -113,7 +114,10 @@ def main():
     for message in st.session_state.messages:
         afficher_message(message)
 
-    saisie = st.chat_input("Décrivez votre problème ou posez votre question…")
+    saisie = st.chat_input(
+        "Décrivez votre problème ou posez votre question…",
+        max_chars=LONGUEUR_MAX_QUESTION,
+    )
     question = (saisie or "").strip()
     if not question:
         return
