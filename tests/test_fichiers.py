@@ -190,6 +190,7 @@ def test_vrai_transport_mcp_et_expiration_de_la_connexion(monkeypatch, expiratio
     from mcp.server.fastmcp import FastMCP
 
     from maintidoc.api import main as api_main
+    from maintidoc.security.identite import Utilisateur, utilisateur_courant
 
     mcp = FastMCP("test-indexation", stateless_http=True, json_response=True)
 
@@ -231,9 +232,16 @@ def test_vrai_transport_mcp_et_expiration_de_la_connexion(monkeypatch, expiratio
                 assert await client.indexer_manuels() == "Indexation de test terminée"
 
             def verifier_api():
-                reponse = TestClient(api_main.app, base_url=config.API_URL).post(
-                    "/index"
+                # L'indexation est réservée aux techniciens connectés.
+                api_main.app.dependency_overrides[utilisateur_courant] = lambda: (
+                    Utilisateur("tech.casa", "technicien", ("CASA",))
                 )
+                try:
+                    reponse = TestClient(api_main.app, base_url=config.API_URL).post(
+                        "/index"
+                    )
+                finally:
+                    api_main.app.dependency_overrides.clear()
                 if expiration:
                     assert reponse.status_code == 502
                     assert "délai d'attente" in reponse.json()["detail"]
