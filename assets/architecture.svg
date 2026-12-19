@@ -118,9 +118,9 @@
 </g>
 <g data-source="Web" data-target="Auth" data-edge-type="arrow_point"><polyline points="80,217.5 18,217.5 18,435 70,435" fill="none" stroke="#94A3B8" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arrow)"/>
 </g>
-<g data-node="API" data-status="prevu" data-label="API REST FastAPI Questions, uploads et validation humaine"><rect x="610" y="385" width="480" height="100" rx="12" fill="#FFFBF5" stroke="#B7791F" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="850" y="426.5" text-anchor="middle" font-size="19" font-weight="600" fill="#713F12">API REST FastAPI</text>
-<text x="850" y="456.5" text-anchor="middle" font-size="17" fill="#713F12">Questions, uploads et validation humaine</text>
+<g data-node="API" data-status="partiel" data-label="API REST FastAPI Questions, uploads et validation humaine"><rect x="610" y="385" width="480" height="100" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+<text x="850" y="426.5" text-anchor="middle" font-size="19" font-weight="600" fill="#173B67">API REST FastAPI</text>
+<text x="850" y="456.5" text-anchor="middle" font-size="17" fill="#173B67">Questions, uploads et validation humaine</text>
 </g>
 <g data-node="Approbation" data-status="prevu" data-label="Approbation humaine explicite Liée au contenu exact et à l&#x27;utilisateur"><rect x="1690" y="790" width="430" height="105" rx="12" fill="#FFFBF5" stroke="#B7791F" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="1905" y="834" text-anchor="middle" font-size="19" font-weight="600" fill="#713F12">Approbation humaine explicite</text>

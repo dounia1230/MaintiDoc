@@ -129,8 +129,8 @@ flowchart TD
     classDef partiel fill:#EFF6FF,stroke:#2563EB,stroke-width:1.5px,color:#1E3A5F,rx:10,ry:10
     classDef prevu fill:#FFFBF5,stroke:#B7791F,stroke-width:1.2px,stroke-dasharray:6 4,color:#713F12,rx:10,ry:10
     class Sources,Embeddings,Qdrant present
-    class Web,Extraction,Decoupage,Superviseur,Sortie,RechercheTexte,RechercheVisuelle,VLM,ClientMCP,ServeurMCP,Docker partiel
-    class Telegram,Discord,Auth,API,Sessions,Traces,Conversation,Verification,Approbation,Fusion,PostgreSQL,MinIO,Modeles,MLflow,Monitoring prevu
+    class Web,Extraction,Decoupage,Superviseur,Sortie,RechercheTexte,RechercheVisuelle,VLM,ClientMCP,ServeurMCP,Docker,API partiel
+    class Telegram,Discord,Auth,Sessions,Traces,Conversation,Verification,Approbation,Fusion,PostgreSQL,MinIO,Modeles,MLflow,Monitoring prevu
 
     style Utilisateurs fill:#0F2747,stroke:#0F2747,stroke-width:2px,color:#FFFFFF,rx:14,ry:14
     style Superviseur fill:#DBEAFE,stroke:#1D4ED8,stroke-width:2.5px,color:#172554,rx:12,ry:12
@@ -153,7 +153,7 @@ flowchart TD
 | Couche du schéma | Présent dans le dépôt | Évolution prévue |
 | --- | --- | --- |
 | Clients | Streamlit pour les questions textuelles et l'import de manuels PDF ; client terminal avec recherche par photo | Bot Telegram ou Discord, consultation de l'historique de maintenance et validation des tickets |
-| API et sécurité | Validation locale des fichiers importés | FastAPI, authentification JWT/OAuth ou comptes locaux, rôles, permissions, comptes de messagerie associés et tokens d'approbation |
+| API et sécurité | API FastAPI : questions, imports de manuels et de photos, indexation et état des services ; validation des fichiers ; appelant anonyme | FastAPI, authentification JWT/OAuth ou comptes locaux, rôles, permissions, comptes de messagerie associés et tokens d'approbation |
 | Ingestion | PyMuPDF/LlamaIndex, texte, tableaux, figures, pages et versions | OCR local pour les PDF scannés, métadonnées d'équipement et droits d'accès |
 | Orchestration | Routage LangGraph vers un agent documentaire ou de garantie | Gestion de conversation, planification, clarifications et interruption/reprise pour approbation humaine |
 | Vérification | Références documentaires conservées ; Pydantic utilisé pour le routage | Validation structurée des réponses, contrôle des références, incertitudes et demandes de clarification |
@@ -163,7 +163,7 @@ flowchart TD
 | Stockage | Qdrant pour les vecteurs et métadonnées ; fichiers et registre fictif en local ; caches de modèles locaux | PostgreSQL pour les données applicatives, MinIO pour les fichiers et versionnement des modèles |
 | Évaluation et exploitation | Tests automatisés, dépendances verrouillées et Compose pour Qdrant | MLflow, conteneurisation complète, traces centralisées, Prometheus/Grafana et mesures de latence/ressources |
 
-Le chemin exécuté aujourd'hui reste **Streamlit ou terminal → orchestrateur LangGraph → agent spécialisé → orchestrateur → fin**. L'agent documentaire utilise le client MCP puis le RAG ; l'agent de garantie consulte un registre JSON local en lecture seule. Chaque question démarre un nouvel état, sans mémoire conversationnelle transmise aux agents.
+Le chemin exécuté aujourd'hui est **Streamlit → API FastAPI → orchestrateur LangGraph → agent spécialisé → orchestrateur → fin** ; le client terminal appelle directement le graphe. L'agent documentaire utilise le client MCP puis le RAG ; l'agent de garantie consulte un registre JSON local en lecture seule. Chaque question démarre un nouvel état, sans mémoire conversationnelle transmise aux agents.
 
 ### Modèles et fine-tuning
 
@@ -227,7 +227,9 @@ maintidoc/
 │   ├── training/         dataset*, train*, evaluate*
 │   ├── agents/           state, nodes, graph, garantie
 │   ├── mcp/              server, tools, client
-│   └── database/*, security/*
+│   ├── api/              main (FastAPI), client (HTTP)
+│   ├── security/         identite (appelant anonyme)
+│   └── database/*
 ├── clients/              streamlit_app, cli, telegram_bot*
 ├── tests/
 ├── notebooks/
@@ -252,6 +254,9 @@ maintidoc/
 | `retrieval/figures.py` | Figures et aperçus de pages cités dans une réponse |
 | `mcp/server.py`, `mcp/tools.py` | Serveur MCP et outils documentaires |
 | `mcp/client.py` | Client MCP, indexation à distance et messages d'erreur |
+| `api/main.py` | API FastAPI : `/health`, `/questions`, `/documents`, `/photos`, `/index` |
+| `api/client.py` | Client HTTP de l'API, utilisé par Streamlit et les futurs bots |
+| `security/identite.py` | Identité de l'appelant, anonyme en attendant les comptes |
 | `agents/` | État, nœuds, graphe LangGraph et registre de garanties fictif |
 | `clients/streamlit_app.py`, `clients/cli.py` | Interface Streamlit et client terminal |
 | `tests/` | Tests applicatifs, stockage Qdrant et intégration avec modèles réels |
@@ -286,24 +291,23 @@ Le modèle CLIP télécharge ses poids au premier usage si absents. Le VLM et BG
 | `QDRANT_API_KEY` | Vide pour le serveur local ; facultative pour un serveur configuré |
 | `QDRANT_PREFIX` | `maintidoc`, espace de noms des collections |
 | `MCP_URL` | `http://127.0.0.1:24001/mcp` |
+| `API_URL` | `http://127.0.0.1:8010`, adresse de l'API pour Streamlit et `maintidoc-api` |
 
 Le modèle de chat doit prendre en charge les outils et les sorties JSON. Le modèle de vision doit accepter les images. Tout changement de modèle ou de dimension exige une nouvelle ingestion. Les dépendances Python exactes sont conservées dans `uv.lock`.
 
 ## Démarrer l'application
 
-Premier terminal :
+Lancer chaque service dans son propre terminal, dans cet ordre :
 
 ```powershell
-uv run maintidoc-mcp
+uv run maintidoc-mcp                            # serveur MCP documentaire
+uv run maintidoc-api                            # API FastAPI
+uv run streamlit run clients/streamlit_app.py   # interface Web
 ```
 
-Second terminal :
+Ouvrir **http://127.0.0.1:8503**. La documentation interactive de l'API est sur http://127.0.0.1:8010/docs et `GET /health` indique si Ollama, Qdrant et MCP répondent. Le tableau de bord Qdrant est disponible sur http://127.0.0.1:6333/dashboard. Les ports MCP `24001`, API `8010` et Streamlit `8503` évitent les ports par défaut déjà utilisés par d'autres applications locales.
 
-```powershell
-uv run streamlit run clients/streamlit_app.py
-```
-
-Ouvrir **http://127.0.0.1:8503**. Le tableau de bord Qdrant est disponible sur http://127.0.0.1:6333/dashboard. Les ports MCP `24001` et Streamlit `8503` distinguent MAINTiDOC de l'application source.
+Streamlit n'appelle que l'API. L'API appelle le graphe LangGraph pour les questions et le serveur MCP pour l'indexation.
 
 1. Sélectionner un PDF dans la barre latérale.
 2. Cliquer sur **Indexer les PDF** pour enregistrer le PDF sélectionné et lancer l'indexation. Le bouton **Importer le fichier** permet de l'enregistrer pour l'indexer plus tard.
@@ -371,6 +375,7 @@ Résultats observés le 26 novembre 2026 : **66 tests courants réussis**, **16 
 - **Qdrant inaccessible** : vérifier `docker compose ps`, `docker compose logs qdrant` et `QDRANT_URL`.
 - **Modèle absent** : vérifier `ollama list` puis télécharger le modèle configuré avec `ollama pull`.
 - **Dimension incompatible** : BGE-M3 attend 1024 dimensions ; vérifier `.env` et réindexer. Les anciens vecteurs Nomic/PGVector ne sont pas réutilisables.
+- **API injoignable** : lancer `uv run maintidoc-api` et vérifier `API_URL` ; Streamlit affiche la commande à exécuter.
 - **MCP inaccessible** : lancer `uv run maintidoc-mcp` et vérifier `MCP_URL`.
 - **Indexation longue** : suivre le terminal MCP ; un second clic attend le même traitement. En cas d'échec, un nouveau clic peut réessayer.
 
@@ -382,7 +387,7 @@ Les étapes ci-dessous reprennent la feuille de route pédagogique. Les tests te
 
 | Étape | Réalisé | À compléter |
 | --- | --- | --- |
-| 1 — RAG documentaire | Extraction, découpage, métadonnées, BGE-M3, Qdrant, LangChain et Streamlit | Corpus autorisé de 30 à 50 documents sur deux familles, FastAPI, permissions documentaires, OCR si nécessaire et validation du corpus |
+| 1 — RAG documentaire | Extraction, découpage, métadonnées, BGE-M3, Qdrant, LangChain, API FastAPI et Streamlit | Corpus autorisé de 30 à 50 documents sur deux familles, permissions documentaires, OCR si nécessaire et validation du corpus |
 | 2 — Multimodalité et fine-tuning | Figures décrites par VLM, tableaux, schémas et recherche par photo CLIP | Recherche texte-image multilingue, reranker et adaptation sur 800 à 1 500 exemples vérifiés, comparaison nDCG@5/MRR@10 et réponses Pydantic avec incertitudes/clarifications |
 | 3 — Agentique et MCP | Routage LangGraph, client/serveur MCP documentaire et agent garantie | Historique de maintenance, tickets ouverts, brouillons, création après approbation liée au contenu et à l'utilisateur, autorisations et idempotence |
 | 4 — Intégration et déploiement | Client Streamlit, dépendances verrouillées, Compose pour Qdrant et tests applicatifs | Bot Telegram/Discord, identités, PostgreSQL/MinIO, MLflow, monitoring, conteneurisation complète, tests d'injection/accès/approbation, environ 150 scénarios, mesures et démonstration finale |

@@ -1,41 +1,11 @@
-"""Interface Streamlit locale du SAV : chaque question lance un nouveau parcours."""
+"""Interface Streamlit locale : chaque question passe par l'API MAINTiDOC."""
 
-import asyncio
 from io import BytesIO
 
 import streamlit as st
 from PIL import Image
-from qdrant_client.http.exceptions import ApiException
 
-from maintidoc.agents.graph import construire_graphe
-from maintidoc.ingestion.uploads import enregistrer_fichier
-from maintidoc.mcp.client import indexer_manuels, message_erreur
-from maintidoc.retrieval.figures import figures_reponse
-from maintidoc.retrieval.vector_store import manuels_indexes
-
-ETAPES = {
-    "orchestrateur": "Orchestrateur",
-    "agent_documentaire": "Agent documentaire",
-    "agent_garantie": "Agent garantie",
-}
-
-
-async def interroger(question, statut):
-    graphe = construire_graphe()
-    etat = {"question": question}
-    reponse, parcours = "", []
-    async for mise_a_jour in graphe.astream(etat, stream_mode="updates"):
-        for nom, valeurs in mise_a_jour.items():
-            parcours.append(ETAPES[nom])
-            statut.write(f"{ETAPES[nom]} : terminé")
-            if valeurs.get("reponse"):
-                reponse = valeurs["reponse"]
-    if not reponse:
-        raise RuntimeError(
-            "Le parcours s'est terminé sans réponse. Merci de réessayer."
-        )
-    parcours.append("END")
-    return reponse, " → ".join(parcours)
+from maintidoc.api import client as api
 
 
 def afficher_message(message):
@@ -77,22 +47,22 @@ def main():
         indexer = st.button("Indexer les PDF", key="indexer")
         if fichier is not None and (importer or indexer):
             try:
-                chemin = enregistrer_fichier(fichier.name, fichier.getvalue())
-            except ValueError as erreur:
-                st.error(str(erreur))
+                nom = api.importer_document(fichier.name, fichier.getvalue())
+            except api.ErreurAPI as erreur:
+                st.error(erreur.message)
                 indexer = False
             else:
-                st.session_state["import_pdf"] = chemin.name
+                st.session_state["import_pdf"] = nom
                 if importer:
-                    st.success(f"Fichier ajouté : {chemin.name}")
+                    st.success(f"Fichier ajouté : {nom}")
         if indexer:
             with st.spinner(
                 "Indexation des PDF… Si un traitement est déjà en cours, attente de son résultat."
             ):
                 try:
-                    resultat = asyncio.run(indexer_manuels())
-                except Exception as erreur:
-                    st.error(f"Indexation échouée : {message_erreur(erreur)}")
+                    resultat = api.indexer()
+                except api.ErreurAPI as erreur:
+                    st.error(f"Indexation échouée : {erreur.message}")
                 else:
                     st.session_state.pop("import_pdf", None)
                     st.success(resultat)
@@ -105,8 +75,8 @@ def main():
             "Un clic supplémentaire attend l'indexation existante."
         )
         try:
-            manuels = manuels_indexes()
-        except (ApiException, ValueError):
+            manuels = api.documents_indexes()
+        except api.ErreurAPI:
             st.caption("Liste des PDF indexés indisponible.")
         else:
             st.selectbox(
@@ -153,23 +123,25 @@ def main():
 
     with st.status("Recherche d'une réponse…", expanded=True) as statut:
         try:
-            reponse, parcours = asyncio.run(interroger(question, statut))
-        except Exception as erreur:
+            resultat = api.poser_question(question)
+        except api.ErreurAPI as erreur:
             statut.update(label="La demande a échoué", state="error", expanded=False)
             message = {
                 "role": "assistant",
-                "content": "Impossible de répondre. Vérifiez qu'Ollama est démarré et, "
-                "pour les manuels, que le serveur MCP est lancé et l'ingestion effectuée. "
-                "Vous pouvez ensuite poser à nouveau votre question.",
-                "erreur": str(erreur),
+                "content": "Impossible de répondre. Vérifiez que l'API et Ollama sont "
+                "démarrés et, pour les manuels, que le serveur MCP est lancé et "
+                "l'ingestion effectuée. Vous pouvez ensuite poser à nouveau votre question.",
+                "erreur": erreur.message,
             }
         else:
+            for etape in resultat["parcours"][:-1]:
+                statut.write(f"{etape} : terminé")
             statut.update(label="Réponse prête", state="complete", expanded=False)
             message = {
                 "role": "assistant",
-                "content": reponse,
-                "parcours": parcours,
-                "figures": figures_reponse(reponse),
+                "content": resultat["reponse"],
+                "parcours": " → ".join(resultat["parcours"]),
+                "figures": resultat["figures"],
             }
     st.session_state.messages.append(message)
     afficher_message(message)

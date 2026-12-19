@@ -14,6 +14,7 @@ from PIL import Image
 from qdrant_client.http.exceptions import ResponseHandlingException
 
 from maintidoc import config
+from maintidoc.api import client as api_client
 from maintidoc.api import main as api_main
 from maintidoc.ingestion import uploads
 from maintidoc.security.identite import utilisateur_courant
@@ -222,3 +223,41 @@ def test_index_lance_mcp_et_deplie_les_groupes_erreurs(api, monkeypatch):
     assert reponse.status_code == 502
     assert "Serveur MCP injoignable" in reponse.json()["detail"]
     assert "TaskGroup" not in reponse.json()["detail"]
+
+
+def test_client_api_de_bout_en_bout(api, monkeypatch):
+    monkeypatch.setattr(api_client, "_client", lambda timeout: TestClient(api_main.app))
+    reponse = api_client.poser_question("Que signifie E02 ?")
+    assert reponse["parcours"] == PARCOURS
+    assert reponse["figures"][0]["legende"] == (
+        "manuel.pdf, page 2 — figure : processed/figures/voyant.png"
+    )
+    assert reponse["figures"][0]["contenu"].startswith(b"\x89PNG")
+    nom = api_client.importer_document("manuel.pdf", pdf_valide())
+    assert (config.dossier("documents") / nom).is_file()
+    with pytest.raises(api_client.ErreurAPI, match="absente de data/images"):
+        api_client.poser_question("E02 ?", "absente")
+    with pytest.raises(api_client.ErreurAPI, match="at least 1 character"):
+        api_client.poser_question("   ")
+
+
+@pytest.mark.parametrize(
+    "exception,message",
+    [
+        (httpx.ConnectError, "uv run maintidoc-api"),
+        (httpx.ReadTimeout, "Délai d'attente de l'API dépassé"),
+    ],
+)
+def test_api_injoignable_donne_la_commande_de_demarrage(
+    monkeypatch, exception, message
+):
+    def echouer(requete):
+        raise exception("échec", request=requete)
+
+    def client(timeout):
+        transport = httpx.MockTransport(echouer)
+        return httpx.Client(base_url="http://api.test", transport=transport)
+
+    monkeypatch.setattr(api_client, "_client", client)
+    with pytest.raises(api_client.ErreurAPI, match=message):
+        api_client.documents_indexes()

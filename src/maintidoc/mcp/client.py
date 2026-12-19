@@ -28,8 +28,7 @@ def message_erreur(erreur):
     if isinstance(erreur, (httpx.TimeoutException, TimeoutError)):
         return (
             "Le délai d'attente de la connexion MCP est dépassé. L'indexation peut "
-            "continuer côté serveur : attendez sa fin avant de la relancer. "
-            "Redémarrez Streamlit pour charger le délai d'attente de 30 minutes."
+            "continuer côté serveur : attendez sa fin avant de la relancer."
         )
     if isinstance(erreur, httpx.ConnectError):
         return (
