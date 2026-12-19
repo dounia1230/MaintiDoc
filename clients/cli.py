@@ -3,23 +3,20 @@
 import argparse
 import asyncio
 
-from maintidoc.agents.graph import construire_graphe
+from maintidoc.agents.graph import interroger
 from maintidoc.ingestion.uploads import trouver_photo
 
 
-async def poser_question(graphe, question, photo_reference=""):
+async def poser_question(question, photo_reference=""):
     if photo_reference:
-        trouver_photo(
-            photo_reference
-        )  # Signaler une référence invalide avant d'appeler le LLM.
-    etat = {"question": question, "photo_reference": photo_reference}
-    reponse = ""
-    async for mise_a_jour in graphe.astream(etat, stream_mode="updates"):
-        for nom, valeurs in mise_a_jour.items():
-            print(f"  -> {nom}", flush=True)
-            if valeurs.get("reponse"):
-                reponse = valeurs["reponse"]
-    print(f"\n{reponse}\n")
+        # Signaler une référence invalide avant d'appeler le LLM.
+        trouver_photo(photo_reference)
+    resultat = await interroger(
+        question,
+        photo_reference,
+        suivi=lambda etape: print(f"  -> {etape}", flush=True),
+    )
+    print(f"\n{resultat['reponse']}\n")
 
 
 async def main():
@@ -31,9 +28,8 @@ async def main():
         "--photo", default="", help="Référence d'une photo dans data/images"
     )
     args = parser.parse_args()
-    graphe = construire_graphe()
     if args.question:
-        await poser_question(graphe, args.question, args.photo)
+        await poser_question(args.question, args.photo)
         return
     print("SAV — tape exit pour quitter. Chaque question est indépendante.")
     while True:
@@ -42,7 +38,7 @@ async def main():
             break
         if question:
             photo = input("Référence photo (Entrée si aucune) : ").strip()
-            await poser_question(graphe, question, photo)
+            await poser_question(question, photo)
 
 
 if __name__ == "__main__":

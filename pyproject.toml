@@ -21,11 +21,16 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "snowballstemmer>=3,<4",
     "streamlit>=1.55,<2",
+    "fastapi>=0.168.3",
+    "uvicorn>=0.54.0",
+    "python-multipart>=0.0.34",
+    "httpx>=0.28.1",
 ]
 
 [project.scripts]
 maintidoc-index = "maintidoc.ingestion.pipeline:cli"
 maintidoc-mcp = "maintidoc.mcp.server:main"
+maintidoc-api = "maintidoc.api.main:main"
 
 [build-system]
 requires = ["hatchling"]
