@@ -1,11 +1,16 @@
-"""Client MCP du serveur documentaire : outils distants, indexation et erreurs lisibles."""
+"""Clients MCP : serveur documentaire et service de maintenance, erreurs lisibles."""
 
+import json
+import re
 from datetime import timedelta
 
 import httpx
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
-from maintidoc.config import MCP_URL
+from maintidoc.config import MAINTENANCE_MCP_URL, MCP_URL
+from maintidoc.security import jetons
+
+PREFIXE_ERREUR_OUTIL = re.compile(r"^Error executing tool [^:]+: ")
 
 
 def configuration(sse_read_timeout: float | None = None) -> dict:
@@ -62,3 +67,73 @@ async def indexer_manuels():
     if resultat.isError:
         raise RuntimeError(texte)
     return texte
+
+
+def configuration_maintenance(identifiant: str) -> dict:
+    """Connexion au service de maintenance, avec l'identité signée de l'utilisateur."""
+    return {
+        "maintenance": {
+            "transport": "streamable_http",
+            "url": MAINTENANCE_MCP_URL,
+            "headers": {
+                "Authorization": f"Bearer {jetons.jeton_identite(identifiant)}"
+            },
+        }
+    }
+
+
+def _contient(erreur: BaseException, attendu: type) -> bool:
+    if isinstance(erreur, BaseExceptionGroup):
+        return any(_contient(cause, attendu) for cause in erreur.exceptions)
+    return isinstance(erreur, attendu)
+
+
+async def appeler_maintenance(identifiant: str, outil: str, arguments: dict) -> dict:
+    """Appel d'un outil de maintenance par du code, jamais par le modèle."""
+    try:
+        configuration = configuration_maintenance(identifiant)
+    except jetons.SecretAbsent as erreur:
+        raise RuntimeError(str(erreur)) from erreur
+    try:
+        async with MultiServerMCPClient(configuration).session(
+            "maintenance"
+        ) as session:
+            resultat = await session.call_tool(outil, arguments)
+    except Exception as erreur:
+        if _contient(erreur, httpx.ConnectError):
+            raise RuntimeError(
+                f"Serveur de maintenance injoignable à {MAINTENANCE_MCP_URL}. "
+                "Démarrez-le avec : uv run maintidoc-maintenance"
+            ) from erreur
+        raise RuntimeError(message_erreur(erreur, "question")) from erreur
+    texte = "\n".join(bloc.text for bloc in resultat.content if bloc.type == "text")
+    if resultat.isError:
+        raise RuntimeError(PREFIXE_ERREUR_OUTIL.sub("", texte))
+    return json.loads(texte) if texte else dict(resultat.structuredContent or {})
+
+
+async def historique(identifiant: str, equipement: str) -> dict:
+    return await appeler_maintenance(
+        identifiant, "get_equipment_history", {"equipment_id": equipement}
+    )
+
+
+async def tickets_ouverts(identifiant: str, equipement: str) -> dict:
+    return await appeler_maintenance(
+        identifiant, "get_open_tickets", {"equipment_id": equipement}
+    )
+
+
+async def creer_ticket(
+    identifiant: str, equipement: str, titre: str, description: str, jeton: str
+) -> dict:
+    return await appeler_maintenance(
+        identifiant,
+        "create_ticket",
+        {
+            "equipment_id": equipement,
+            "title": titre,
+            "description": description,
+            "approval_token": jeton,
+        },
+    )
