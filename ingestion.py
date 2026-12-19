@@ -91,7 +91,7 @@ def extraire_pdf(pdf):
                     )
             zones_images = []
             for index, bloc in enumerate(page.get_text("dict")["blocks"], start=1):
-                if bloc["type"] != 1:
+                if bloc["type"] != 1 or not bloc["image"]:
                     continue
                 zones_images.append(pymupdf.Rect(bloc["bbox"]))
                 chemin = dossier / f"page_{numero}_figure_{index}.png"

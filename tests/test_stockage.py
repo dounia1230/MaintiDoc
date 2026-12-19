@@ -80,6 +80,24 @@ def test_pagination_et_ajout_idempotent(client):
     assert {d.metadata["page"] for d in index.documents()} == set(range(300))
 
 
+def test_manuels_indexes_liste_les_sources_de_la_version_active(client, monkeypatch):
+    base = stockage.IndexQdrant("passages", 3)
+    monkeypatch.setattr(stockage, "base_documentaire", lambda: base)
+    assert stockage.manuels_indexes() == []
+    base.ajouter(
+        [
+            noeud("v1", "B.pdf"),
+            noeud("v1", "A.pdf"),
+            noeud("v1", "A.pdf", type="figure"),
+            noeud("v2", "C.pdf"),
+        ]
+    )
+    stockage.publier_index("v1", {"passages": 2})
+    assert stockage.manuels_indexes() == ["A.pdf", "B.pdf"]
+    stockage.publier_index("v2", {"passages": 1})
+    assert stockage.manuels_indexes() == ["C.pdf"]
+
+
 def test_dimension_incorrecte_necrit_rien(client):
     index = stockage.IndexQdrant("dimension", 3)
     incorrect = noeud()

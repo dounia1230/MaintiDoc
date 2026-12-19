@@ -5,8 +5,8 @@ from io import BytesIO
 
 import streamlit as st
 from PIL import Image
+from qdrant_client.http.exceptions import ApiException
 
-from config import DATA, trouver_photo
 from fichiers import (
     enregistrer_fichier,
     figures_reponse,
@@ -14,6 +14,7 @@ from fichiers import (
     message_erreur,
 )
 from orchestrateur import construire_graphe
+from stockage import manuels_indexes
 
 ETAPES = {
     "orchestrateur": "Orchestrateur",
@@ -22,12 +23,9 @@ ETAPES = {
 }
 
 
-async def interroger(question, photo_reference, statut):
-    # Valider la photo avant tout appel au modèle, comme dans le terminal.
-    if photo_reference:
-        trouver_photo(photo_reference)
+async def interroger(question, statut):
     graphe = construire_graphe()
-    etat = {"question": question, "photo_reference": photo_reference}
+    etat = {"question": question}
     reponse, parcours = "", []
     async for mise_a_jour in graphe.astream(etat, stream_mode="updates"):
         for nom, valeurs in mise_a_jour.items():
@@ -61,8 +59,6 @@ def afficher_message(message):
                 width=largeur,
                 output_format="PNG",
             )
-        if message.get("photo"):
-            st.caption(f"Photo jointe : {message['photo']}")
         if message.get("parcours"):
             st.caption(message["parcours"])
 
@@ -72,29 +68,27 @@ def main():
     st.session_state.setdefault("messages", [])
 
     with st.sidebar:
-        st.header("Votre appareil")
+        st.header("Manuels")
         fichier = st.file_uploader(
-            "Ajouter un PDF ou une photo",
-            type=["pdf", "png", "jpg", "jpeg", "webp"],
+            "Ajouter un manuel PDF",
+            type=["pdf"],
             max_upload_size=50,
-            help="PDF : manuel à indexer. Image : photo pour votre prochaine question.",
         )
-        if fichier and st.button("Importer le fichier", key="importer"):
+        importer = fichier is not None and st.button(
+            "Importer le fichier", key="importer"
+        )
+        indexer = st.button("Indexer les PDF", key="indexer")
+        if fichier is not None and (importer or indexer):
             try:
                 chemin = enregistrer_fichier(fichier.name, fichier.getvalue())
             except ValueError as erreur:
                 st.error(str(erreur))
+                indexer = False
             else:
-                if chemin.suffix == ".pdf":
-                    st.session_state["import_pdf"] = chemin.name
-                else:
-                    st.session_state["photo_selection"] = chemin.name
-                st.success(f"Fichier ajouté : {chemin.name}")
-        if st.session_state.get("import_pdf"):
-            st.info(
-                f"PDF ajouté : {st.session_state['import_pdf']}. Lancez l'indexation ci-dessous."
-            )
-        if st.button("Indexer les PDF", key="indexer"):
+                st.session_state["import_pdf"] = chemin.name
+                if importer:
+                    st.success(f"Fichier ajouté : {chemin.name}")
+        if indexer:
             with st.spinner(
                 "Indexation des PDF… Si un traitement est déjà en cours, attente de son résultat."
             ):
@@ -105,30 +99,25 @@ def main():
                 else:
                     st.session_state.pop("import_pdf", None)
                     st.success(resultat)
+        if st.session_state.get("import_pdf"):
+            st.info(
+                f"PDF ajouté : {st.session_state['import_pdf']}. Cliquez sur Indexer les PDF."
+            )
         st.caption(
             "Les PDF sont analysés avec LlamaIndex : texte, tableaux et descriptions visuelles. "
-            "Une photo sert à retrouver des figures similaires avec CLIP. "
             "Un clic supplémentaire attend l'indexation existante."
         )
-        st.divider()
-        photos = sorted(
-            photo.name
-            for photo in (DATA / "photos").glob("*")
-            if photo.is_file()
-            and photo.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
-        )
-        photo = st.selectbox(
-            "Photo pour la prochaine question",
-            ["", *photos],
-            format_func=lambda valeur: valeur or "Sans photo",
-            help="Les photos doivent être placées dans data/photos/.",
-            key="photo_selection",
-        )
-        if photo:
-            st.image(str(trouver_photo(photo)), caption=photo)
+        try:
+            manuels = manuels_indexes()
+        except (ApiException, ValueError):
+            st.caption("Liste des PDF indexés indisponible.")
         else:
-            st.caption(
-                "Facultatif : ajoutez une photo dans data/photos/ pour la choisir ici."
+            st.selectbox(
+                "PDF indexés",
+                manuels,
+                index=None,
+                placeholder="Voir les PDF indexés" if manuels else "Aucun PDF indexé",
+                disabled=not manuels,
             )
         st.divider()
         st.caption(
@@ -146,9 +135,7 @@ def main():
         with documentation, st.container(border=True):
             st.subheader("Dépannage")
             st.write("Consultez vos manuels, avec les pages et figures utilisées.")
-            st.caption(
-                "Exemple : Comment retirer un bourrage papier sur une Epson ET-2850 ?"
-            )
+            st.caption("Exemple : Comment charger le papier sur une Epson ET-2850 ?")
         with garantie, st.container(border=True):
             st.subheader("Garantie")
             st.write(
@@ -159,16 +146,17 @@ def main():
     for message in st.session_state.messages:
         afficher_message(message)
 
-    question = st.chat_input("Décrivez votre problème ou posez votre question…")
-    if not question or not question.strip():
+    saisie = st.chat_input("Décrivez votre problème ou posez votre question…")
+    question = (saisie or "").strip()
+    if not question:
         return
-    message = {"role": "user", "content": question.strip(), "photo": photo}
+    message = {"role": "user", "content": question}
     st.session_state.messages.append(message)
     afficher_message(message)
 
     with st.status("Recherche d'une réponse…", expanded=True) as statut:
         try:
-            reponse, parcours = asyncio.run(interroger(question.strip(), photo, statut))
+            reponse, parcours = asyncio.run(interroger(question, statut))
         except Exception as erreur:
             statut.update(label="La demande a échoué", state="error", expanded=False)
             message = {

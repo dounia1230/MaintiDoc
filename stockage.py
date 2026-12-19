@@ -154,8 +154,8 @@ class IndexQdrant:
             page_content=point.payload["text"], metadata=point.payload["metadata"]
         )
 
-    def documents(self, version=None, criteres=None):
-        resultat, offset = [], None
+    def _parcourir_points(self, version, criteres, payload):
+        offset = None
         filtres = self.filtres(version, criteres)
         while True:
             points, offset = client_qdrant().scroll(
@@ -163,12 +163,22 @@ class IndexQdrant:
                 scroll_filter=filtres,
                 limit=256,
                 offset=offset,
-                with_payload=True,
+                with_payload=payload,
                 with_vectors=False,
             )
-            resultat.extend(self.document(point) for point in points)
+            yield from points
             if offset is None:
-                return resultat
+                return
+
+    def documents(self, version=None, criteres=None):
+        return [
+            self.document(point)
+            for point in self._parcourir_points(version, criteres, payload=True)
+        ]
+
+    def sources(self, version):
+        points = self._parcourir_points(version, None, payload=["metadata.source"])
+        return sorted({point.payload["metadata"]["source"] for point in points})
 
     def proches(self, vecteur, nombre=6, sources=None):
         self.verifier_vecteur(vecteur)
@@ -202,3 +212,10 @@ def base_documentaire():
 @cache
 def base_figures():
     return IndexQdrant("figures", 512)
+
+
+def manuels_indexes():
+    etat = etat_index()
+    if not etat:
+        return []
+    return base_documentaire().sources(etat["version"])
