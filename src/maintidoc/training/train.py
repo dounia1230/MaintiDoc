@@ -14,7 +14,6 @@ import importlib.util
 import json
 import re
 import shutil
-import subprocess
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -24,6 +23,7 @@ from langchain_core.documents import Document
 
 from maintidoc import config
 from maintidoc.training.dataset import cle_element
+from maintidoc.training.depot import etat_depot, exiger_propre
 
 ETIQUETTE_ESSAI = "essai-technique"
 ETIQUETTE = "reranker"
@@ -264,16 +264,6 @@ def _lancer(
     }
 
 
-def _commit() -> str | None:
-    try:
-        resultat = subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return resultat.stdout.strip()
-
-
 def entrainer(
     exemples: list[dict],
     candidats_val: Callable[[list[dict]], list[tuple[dict, list[Document]]]],
@@ -294,6 +284,9 @@ def entrainer(
             "uv run maintidoc-dataset verifier, ou --essai-technique pour un essai "
             "sur les exemples non vérifiés."
         )
+    # Figé au lancement : un commit pendant l'entraînement ne réécrit pas la provenance.
+    depot = etat_depot()
+    exiger_propre(depot, essai_technique)
     colonnes, ignores = colonnes_entrainement(parties["train"])
     # Avant de créer la version : un service injoignable ne laisse pas de dossier vide.
     validation = echantillons_validation(candidats_val(parties["val"]))
@@ -338,7 +331,7 @@ def entrainer(
         },
         "exemples": {partie: len(liste) for partie, liste in parties.items()}
         | {"ignores": ignores},
-        "commit": _commit(),
+        **depot,
         "debut": debut.isoformat(timespec="seconds"),
         "fin": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         **resultat,

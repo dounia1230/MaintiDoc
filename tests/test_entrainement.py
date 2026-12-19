@@ -10,6 +10,13 @@ from aides_dataset import element
 from maintidoc import config
 from maintidoc.training import dataset, train
 
+PROPRE = {"commit": "c" * 40, "arbre_modifie": False}
+
+
+@pytest.fixture(autouse=True)
+def depot_propre(monkeypatch):
+    monkeypatch.setattr(train, "etat_depot", lambda: dict(PROPRE))
+
 
 def ex(id, split="train", statut="valide", negs=7):
     return {
@@ -274,3 +281,38 @@ def test_aucun_noyau_telecharge_depuis_le_hub():
 
     # Le paquet kernels, tiré par transformers, chargerait du code distant non vérifié.
     assert os.environ.get("USE_HUB_KERNELS") == "NO"
+
+
+def test_vrai_entrainement_refuse_sur_un_arbre_modifie(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(
+        train, "etat_depot", lambda: {"commit": "c" * 40, "arbre_modifie": True}
+    )
+    with pytest.raises(ValueError, match="commit"):
+        train.entrainer([ex("t"), ex("v", "val")], faux_candidats, suivi=lambda m: None)
+    assert not train.dossier_versions().exists()
+
+
+def test_etat_git_fige_au_lancement(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    etats = iter(
+        [
+            {"commit": "avant", "arbre_modifie": True},
+            {"commit": "apres", "arbre_modifie": False},
+        ]
+    )
+    monkeypatch.setattr(train, "etat_depot", lambda: next(etats))
+    monkeypatch.setattr(
+        train,
+        "_lancer",
+        lambda *args: {"score_val_initial": 0.5, "meilleur_score": 0.6},
+    )
+    sortie = train.entrainer(
+        [ex("t"), ex("v", "val")],
+        faux_candidats,
+        essai_technique=True,
+        suivi=lambda m: None,
+    )
+    fiche = json.loads((sortie / "entrainement.json").read_text(encoding="utf-8"))
+    # Un commit fait pendant l'entraînement ne doit pas réécrire la provenance.
+    assert (fiche["commit"], fiche["arbre_modifie"]) == ("avant", True)

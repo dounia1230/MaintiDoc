@@ -1,8 +1,8 @@
 """Adaptation LoRA de Qwen2.5-VL : lecture de l'export, masquage et traçabilité."""
 
+import hashlib
 import json
 import re
-import types
 
 import pytest
 import torch
@@ -12,6 +12,14 @@ from maintidoc.training import vlm
 
 SYSTEME = "Tu es MAINTiDOC."
 REPONSE = '{"reponse":"À droite."}'
+
+
+PROPRE = {"commit": "c" * 40, "arbre_modifie": False}
+
+
+@pytest.fixture(autouse=True)
+def depot_propre(monkeypatch):
+    monkeypatch.setattr(vlm, "etat_depot", lambda: dict(PROPRE))
 
 
 def entree(images=("images/a.png",), utilisateur=None):
@@ -199,28 +207,45 @@ def test_entrainer_trace_le_jeu_et_les_reglages(tmp_path, monkeypatch):
     assert len(recu["train"]) == 3 and len(recu["val"]) == 1
 
 
-def test_modele_deja_quantifie_garde_sa_configuration():
-    # quantization_config=None effacerait celle du modèle : ses poids 4 bits
-    # empaquetés seraient chargés dans un modèle bf16.
-    deja = types.SimpleNamespace(quantization_config={"load_in_4bit": True})
-    assert "quantization_config" not in vlm.options_chargement(deja)
-    brut = types.SimpleNamespace()
-    assert vlm.options_chargement(brut)["quantization_config"].load_in_4bit is True
-
-
-def test_couches_exclues_de_la_quantification_redeviennent_lineaires():
-    from bitsandbytes.nn import Linear4bit, Params4bit
-
-    # transformers 5.27 convertit le merger de la vision, pourtant exclu par la
-    # configuration : un Linear4bit dont le poids bf16 n'est pas empaqueté.
-    modele = torch.nn.Sequential(Linear4bit(4, 3), Linear4bit(4, 6))
-    poids = torch.randn(3, 4)
-    modele[0].weight = Params4bit(poids.clone(), requires_grad=False)
-    modele[1].weight = Params4bit(
-        torch.zeros(6, 1, dtype=torch.uint8), requires_grad=False
+def options_pour(export, sortie):
+    return vlm.analyseur().parse_args(
+        ["--model", "m", "--out", str(sortie), "--train", str(export)]
     )
-    assert vlm.reparer_couches_non_quantifiees(modele) == ["0"]
-    assert type(modele[0]) is torch.nn.Linear
-    assert torch.equal(modele[0].weight, poids)
-    assert modele[0].bias is not None
-    assert isinstance(modele[1], Linear4bit)
+
+
+def test_vrai_run_refuse_sur_un_arbre_modifie(tmp_path, monkeypatch):
+    export = tmp_path / "export"
+    ecrire_export(export, train=[entree(images=())])
+    # Sans export.json, l'export est traité comme un vrai jeu vérifié.
+    monkeypatch.setattr(
+        vlm, "etat_depot", lambda: {"commit": "c" * 40, "arbre_modifie": True}
+    )
+    monkeypatch.setattr(vlm, "_lancer", lambda *args: pytest.fail("lancé"))
+    with pytest.raises(ValueError, match="commit"):
+        vlm.entrainer(options_pour(export, tmp_path / "sortie"), suivi=lambda m: None)
+    (export / "export.json").write_text('{"essai_technique": true}', "utf-8")
+    monkeypatch.setattr(vlm, "_lancer", lambda *args: {})
+    sortie = vlm.entrainer(options_pour(export, tmp_path / "sortie"), lambda m: None)
+    fiche = json.loads((sortie / "entrainement.json").read_text(encoding="utf-8"))
+    assert fiche["arbre_modifie"] is True and fiche["commit"] == "c" * 40
+
+
+def test_empreintes_et_commit_figes_au_lancement(tmp_path, monkeypatch):
+    export = tmp_path / "export"
+    ecrire_export(export, train=[entree(images=())], val=[entree(images=())])
+    (export / "export.json").write_text('{"essai_technique": true}', "utf-8")
+    fichier = export / "maintidoc_train.json"
+    attendue = hashlib.sha256(fichier.read_bytes()).hexdigest()
+    etats = iter([dict(PROPRE), {"commit": "apres", "arbre_modifie": False}])
+    monkeypatch.setattr(vlm, "etat_depot", lambda: next(etats))
+
+    def faux_lancement(options, train, val, sortie, suivi):
+        # Un export régénéré ou un commit pendant l'entraînement.
+        fichier.write_text("[]", encoding="utf-8")
+        return {}
+
+    monkeypatch.setattr(vlm, "_lancer", faux_lancement)
+    sortie = vlm.entrainer(options_pour(export, tmp_path / "sortie"), lambda m: None)
+    fiche = json.loads((sortie / "entrainement.json").read_text(encoding="utf-8"))
+    assert fiche["empreintes"]["train"] == attendue
+    assert fiche["commit"] == "c" * 40

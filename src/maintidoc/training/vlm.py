@@ -16,11 +16,15 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from PIL import Image
-
 # config fixe USE_HUB_KERNELS=NO avant tout import de transformers.
 from maintidoc import config  # noqa: F401
-from maintidoc.training.train import _commit
+from maintidoc.models.qwen_vl import (
+    PIXELS_MAX,
+    charger_processeur,
+    charger_qwen_vl,
+    ouvrir_image,
+)
+from maintidoc.training.depot import etat_depot, exiger_propre
 
 BALISE_IMAGE = "<image>"
 # Couches d'attention et MLP du modèle de langue ; la tour de vision (model.visual) a
@@ -28,7 +32,6 @@ BALISE_IMAGE = "<image>"
 CIBLES_LORA = (
     r".*language_model\.layers\.\d+\.(self_attn\.[qkvo]_proj|mlp\.(gate|up|down)_proj)"
 )
-PIXELS_MAX = 512 * 28 * 28  # au plus 512 jetons visuels par image
 EVALUATIONS = 4
 FICHIERS_DU_TRAINER = {
     "trainer_state.json",
@@ -109,11 +112,6 @@ def conversation(entree: dict, dossier: Path) -> tuple[list[dict], list[Path]]:
     return messages, images
 
 
-def _ouvrir(chemin: Path) -> Image.Image:
-    with Image.open(chemin) as image:
-        return image.convert("RGB")
-
-
 def encoder(processeur, messages: list[dict], images: list[Path]) -> dict:
     """Jetons d'une conversation ; seuls ceux de la réponse finale ont une étiquette.
 
@@ -130,7 +128,7 @@ def encoder(processeur, messages: list[dict], images: list[Path]) -> dict:
         raise ValueError(
             "Le modèle de conversation ne prolonge pas l'invite : masquage impossible."
         )
-    ouvertes = [_ouvrir(image) for image in images] or None
+    ouvertes = [ouvrir_image(image) for image in images] or None
     entrees = dict(processeur(text=[complet], images=ouvertes, return_tensors="pt"))
     longueur_invite = processeur(text=[invite], images=ouvertes, return_tensors="pt")[
         "input_ids"
@@ -205,59 +203,6 @@ def arguments_entrainement(
     }
 
 
-def options_chargement(configuration) -> dict:
-    """Arguments de from_pretrained ; un modèle déjà quantifié garde sa configuration.
-
-    Passer quantization_config=None effacerait celle du modèle (…-bnb-4bit) : ses poids
-    4 bits empaquetés seraient alors chargés dans un modèle bf16.
-    """
-    import torch
-
-    options = {"dtype": torch.bfloat16, "device_map": {"": 0}}
-    if getattr(configuration, "quantization_config", None) is None:
-        from transformers import BitsAndBytesConfig
-
-        options["quantization_config"] = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_use_double_quant=True,
-            bnb_4bit_compute_dtype=torch.bfloat16,
-        )
-    return options
-
-
-def reparer_couches_non_quantifiees(modele) -> list[str]:
-    """Remet en nn.Linear les Linear4bit dont le poids n'est pas empaqueté en 4 bits.
-
-    transformers 5.27 convertit le merger de la tour de vision alors que la configuration
-    du modèle l'exclut (llm_int8_skip_modules) : ses poids restent en bf16 et
-    bitsandbytes échoue à la première image. Renvoie les noms des couches remises.
-    """
-    import torch
-    from bitsandbytes.nn import Linear4bit
-
-    reparees = []
-    for nom, module in list(modele.named_modules()):
-        poids = getattr(module, "weight", None)
-        if not isinstance(module, Linear4bit) or poids is None or poids.shape[1] == 1:
-            continue
-        lineaire = torch.nn.Linear(
-            module.in_features,
-            module.out_features,
-            bias=module.bias is not None,
-            device=poids.device,
-            dtype=poids.dtype,
-        )
-        lineaire.weight.data.copy_(poids.data)
-        if module.bias is not None:
-            lineaire.bias.data.copy_(module.bias.data)
-        lineaire.requires_grad_(False)
-        parent, _, enfant = nom.rpartition(".")
-        setattr(modele.get_submodule(parent), enfant, lineaire)
-        reparees.append(nom)
-    return reparees
-
-
 def _premier(lot: list[dict]) -> dict:
     # Lots d'une conversation, déjà encodée avec sa dimension de lot.
     return lot[0]
@@ -285,20 +230,9 @@ def _lancer(
     """Charge le modèle 4 bits, ajoute les adaptateurs et entraîne."""
     import torch
     from peft import LoraConfig, get_peft_model
-    from transformers import (
-        AutoConfig,
-        AutoModelForImageTextToText,
-        AutoProcessor,
-        Trainer,
-        TrainingArguments,
-    )
+    from transformers import Trainer, TrainingArguments
 
-    if not torch.cuda.is_available():
-        raise RuntimeError("Un GPU CUDA est nécessaire pour l'adaptation en 4 bits.")
-    processeur = AutoProcessor.from_pretrained(
-        options.model,
-        size={"longest_edge": options.max_pixels, "shortest_edge": 56 * 56},
-    )
+    processeur = charger_processeur(options.model, options.max_pixels)
     encodes_train, longues_train = encoder_tout(processeur, train, options.longueur_max)
     encodes_val, longues_val = encoder_tout(processeur, val, options.longueur_max)
     longueurs = sorted(e["input_ids"].shape[1] for e in encodes_train)
@@ -307,12 +241,7 @@ def _lancer(
         f"validation ; écartées car trop longues : {longues_train + longues_val}. "
         f"Jetons : médiane {longueurs[len(longueurs) // 2]}, max {longueurs[-1]}."
     )
-    modele = AutoModelForImageTextToText.from_pretrained(
-        options.model, **options_chargement(AutoConfig.from_pretrained(options.model))
-    )
-    reparees = reparer_couches_non_quantifiees(modele)
-    if reparees:
-        suivi(f"Couches exclues de la quantification remises en bf16 : {reparees}")
+    modele = charger_qwen_vl(options.model, suivi=suivi)
     modele.config.use_cache = False
     modele.enable_input_require_grads()
     modele = get_peft_model(
@@ -385,6 +314,12 @@ def entrainer(
         if provenance.is_file()
         else {}
     )
+    # Sans export.json, l'export est traité comme un vrai jeu vérifié.
+    essai_technique = bool(export.get("essai_technique", False))
+    depot = etat_depot()
+    exiger_propre(depot, essai_technique)
+    # Figées au lancement : l'export peut être régénéré pendant l'entraînement.
+    empreintes = {"train": _empreinte(train), "val": _empreinte(val)}
     # Lu avant de charger le modèle : une image manquante s'arrête tout de suite.
     conversations_train, conversations_val = _lire(train), _lire(val)
     if not conversations_train:
@@ -395,16 +330,16 @@ def entrainer(
     resultat = _lancer(options, conversations_train, conversations_val, sortie, suivi)
     fiche = {
         "modele_de_base": options.model,
-        "essai_technique": bool(export.get("essai_technique", False)),
+        "essai_technique": essai_technique,
         "export": export,
         "fichiers": {"train": str(train), "val": str(val) if val else None},
-        "empreintes": {"train": _empreinte(train), "val": _empreinte(val)},
+        "empreintes": empreintes,
         "conversations": {
             "train": len(conversations_train),
             "val": len(conversations_val),
         },
         "reglages": vars(options),
-        "commit": _commit(),
+        **depot,
         "debut": debut.isoformat(timespec="seconds"),
         "fin": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         **resultat,
