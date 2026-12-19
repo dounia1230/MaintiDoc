@@ -316,7 +316,17 @@ Streamlit n'appelle que l'API. L'API appelle le graphe LangGraph pour les questi
 
 Streamlit accepte les manuels PDF jusqu'à 50 Mo. Les manuels peuvent aussi être placés dans `data/documents/`. Ces données restent locales et sont exclues de Git.
 
-Après la réorganisation du 19 décembre 2026, les figures extraites sont rangées dans `data/processed/figures/`. Un index construit auparavant référence encore `figures/…` : relancer une fois l'indexation. Les descriptions visuelles déjà calculées restent en cache dans `data/processed/descriptions/` et ne sont pas recalculées.
+Depuis la réorganisation du 19 décembre 2026, les données locales ont changé de dossier. Dans un clone qui utilisait l'ancienne version, déplacer les fichiers une fois, avant de relancer l'indexation :
+
+```powershell
+New-Item -ItemType Directory -Force data/documents, data/images, data/processed | Out-Null
+if (Test-Path data/manuels) { Move-Item data/manuels/*.pdf data/documents/ }
+if (Test-Path data/photos) { Get-ChildItem data/photos -Exclude .gitkeep | Move-Item -Destination data/images/ }
+if (Test-Path data/descriptions) { Move-Item data/descriptions data/processed/descriptions }
+if (Test-Path data/figures) { Move-Item data/figures data/processed/figures }
+```
+
+Les descriptions visuelles déplacées restent en cache et ne sont pas recalculées. Un index construit avant la migration référence encore `figures/…` : relancer une fois l'indexation. Les anciens dossiers restent ignorés par Git.
 
 L'indexation extrait texte, tableaux et figures, décrit les figures avec le VLM, puis calcule BGE-M3 et CLIP dans deux collections Qdrant distinctes. Les descriptions visuelles sont mises en cache. La première ingestion d'un long manuel peut prendre du temps. Une nouvelle version n'est publiée qu'après la réussite des deux index ; un échec de calcul conserve la version précédente.
 
