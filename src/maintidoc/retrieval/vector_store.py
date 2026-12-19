@@ -19,9 +19,12 @@ from maintidoc.config import (
     VISION_MODEL,
 )
 
+AUCUN_DROIT = "aucun_droit"
+
 
 def cle_index():
-    configuration = f"v2:{EMBEDDING_MODEL}:{EMBEDDING_DIM}:{VISION_MODEL}:{CLIP_MODEL}:{CLIP_CHECKPOINT}"
+    # v3 : métadonnées documentaires (famille, équipement, version, droits d'accès).
+    configuration = f"v3:{EMBEDDING_MODEL}:{EMBEDDING_DIM}:{VISION_MODEL}:{CLIP_MODEL}:{CLIP_CHECKPOINT}"
     return hashlib.sha256(configuration.encode()).hexdigest()[:12]
 
 
@@ -96,23 +99,34 @@ class IndexQdrant:
         self.dimension = dimension
         preparer_collection(self.collection, dimension)
 
-    def filtres(self, version=None, criteres=None):
+    def filtres(self, version=None, criteres=None, droits=None):
+        """Version publiée, critères exacts et, si droits n'est pas None, droits_acces.
+
+        droits=None ne filtre pas (outils hors ligne) ; une liste vide n'autorise rien.
+        """
         if version is None:
             etat = etat_index()
             version = etat["version"] if etat else "aucune_version_active"
-        return models.Filter(
-            must=[
+        conditions = [
+            models.FieldCondition(
+                key="metadata.version", match=models.MatchValue(value=version)
+            ),
+            *[
                 models.FieldCondition(
-                    key="metadata.version", match=models.MatchValue(value=version)
-                ),
-                *[
-                    models.FieldCondition(
-                        key=f"metadata.{cle}", match=models.MatchValue(value=valeur)
-                    )
-                    for cle, valeur in (criteres or {}).items()
-                ],
-            ]
-        )
+                    key=f"metadata.{cle}", match=models.MatchValue(value=valeur)
+                )
+                for cle, valeur in (criteres or {}).items()
+            ],
+        ]
+        if droits is not None:
+            conditions.append(
+                models.FieldCondition(
+                    key="metadata.droits_acces",
+                    # Une liste vide ne doit rien laisser passer.
+                    match=models.MatchAny(any=sorted(droits) or [AUCUN_DROIT]),
+                )
+            )
+        return models.Filter(must=conditions)
 
     def verifier_vecteur(self, vecteur):
         if len(vecteur) != self.dimension:
@@ -154,9 +168,11 @@ class IndexQdrant:
             page_content=point.payload["text"], metadata=point.payload["metadata"]
         )
 
-    def _parcourir_points(self, version, criteres, payload, vecteurs=False):
+    def _parcourir_points(
+        self, version, criteres, payload, vecteurs=False, droits=None
+    ):
         offset = None
-        filtres = self.filtres(version, criteres)
+        filtres = self.filtres(version, criteres, droits)
         while True:
             points, offset = client_qdrant().scroll(
                 collection_name=self.collection,
@@ -170,10 +186,12 @@ class IndexQdrant:
             if offset is None:
                 return
 
-    def documents(self, version=None, criteres=None):
+    def documents(self, version=None, criteres=None, droits=None):
         return [
             self.document(point)
-            for point in self._parcourir_points(version, criteres, payload=True)
+            for point in self._parcourir_points(
+                version, criteres, payload=True, droits=droits
+            )
         ]
 
     def documents_et_vecteurs(self, version=None):
@@ -185,13 +203,15 @@ class IndexQdrant:
             )
         ]
 
-    def sources(self, version):
-        points = self._parcourir_points(version, None, payload=["metadata.source"])
+    def sources(self, version, droits=None):
+        points = self._parcourir_points(
+            version, None, payload=["metadata.source"], droits=droits
+        )
         return sorted({point.payload["metadata"]["source"] for point in points})
 
-    def proches(self, vecteur, nombre=6, sources=None):
+    def proches(self, vecteur, nombre=6, sources=None, droits=None):
         self.verifier_vecteur(vecteur)
-        filtres = self.filtres()
+        filtres = self.filtres(droits=droits)
         if sources:
             filtres.must.append(
                 models.FieldCondition(
@@ -223,8 +243,8 @@ def base_figures():
     return IndexQdrant("figures", 512)
 
 
-def manuels_indexes():
+def manuels_indexes(droits=None):
     etat = etat_index()
     if not etat:
         return []
-    return base_documentaire().sources(etat["version"])
+    return base_documentaire().sources(etat["version"], droits)

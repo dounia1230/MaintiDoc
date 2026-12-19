@@ -46,7 +46,7 @@ from maintidoc.security.identite import (
     utilisateur_courant,
 )
 from maintidoc.security.jetons import SecretAbsent, jeton_approbation
-from maintidoc.security.roles import peut_creer_ticket
+from maintidoc.security.roles import droits_lisibles, peut_creer_ticket
 
 app = FastAPI(
     title="MAINTiDOC",
@@ -291,7 +291,7 @@ def importer_photo(utilisateur: Identite, fichier: Annotated[UploadFile, File()]
 @app.get("/documents", response_model=DocumentsIndexes)
 def lister_documents(utilisateur: Identite):
     try:
-        return {"documents": manuels_indexes()}
+        return {"documents": manuels_indexes(droits_lisibles(utilisateur.role))}
     except (ApiException, ValueError) as erreur:
         raise HTTPException(
             status_code=503, detail=f"Qdrant indisponible : {erreur}"
@@ -301,7 +301,7 @@ def lister_documents(utilisateur: Identite):
 @app.post("/index", response_model=Message)
 async def indexer(utilisateur: GestionnaireCorpus):
     try:
-        return {"message": await indexer_manuels()}
+        return {"message": await indexer_manuels(utilisateur.identifiant)}
     except Exception as erreur:
         raise HTTPException(status_code=502, detail=message_erreur(erreur)) from erreur
 

@@ -28,14 +28,19 @@ async def indexer_manuels() -> str:
     return await asyncio.shield(tache_indexation)
 
 
-async def rag_multimodal(question: str, photo_reference: str = "") -> str:
+async def rag_multimodal(
+    question: str, photo_reference: str = "", *, droits: list[str]
+) -> str:
     """Dépanner un appareil à partir des manuels et d'une éventuelle photo dans data/images.
 
     Transmettre la question complète et la référence exacte de la photo si elle est fournie.
     Renvoie une réponse en français accompagnée des sources (manuel, page, figure).
+    droits vient de l'identité vérifiée par le serveur, jamais de l'appelant.
     """
     async with verrou_index:
-        resultat = await repondre_documentation(question, photo_reference)
+        resultat = await repondre_documentation(
+            question, photo_reference, droits=droits
+        )
     references = []
     for source in resultat["sources"]:
         reference = f"- {source['source']}, page {source['page']}"

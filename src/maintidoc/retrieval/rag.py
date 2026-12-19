@@ -11,7 +11,10 @@ from maintidoc.retrieval.retriever import figures_des_pages, rechercher_passages
 from maintidoc.retrieval.vector_store import base_documentaire, base_figures, etat_index
 
 
-async def repondre_documentation(question: str, photo_reference: str = "") -> dict:
+async def repondre_documentation(
+    question: str, photo_reference: str = "", *, droits: list[str]
+) -> dict:
+    """Réponse sourcée, limitée aux documents dont droits_acces figure dans droits."""
     base = base_documentaire()
     figures = base_figures()
     if not etat_index():
@@ -27,9 +30,11 @@ async def repondre_documentation(question: str, photo_reference: str = "") -> di
     def rechercher_manuels(requete: str) -> str:
         """Rechercher des passages et des figures dans les manuels des appareils."""
         # Garder les mots de l'utilisateur même si le LLM reformule sa recherche.
-        documents = rechercher_passages(base, question, requete)
+        documents = rechercher_passages(base, question, requete, droits)
         if photo:
-            documents += figures.proches(encoder_images([photo])[0], nombre=2)
+            documents += figures.proches(
+                encoder_images([photo])[0], nombre=2, droits=droits
+            )
         else:
             # Sans photo, les illustrations doivent appartenir aux pages retenues.
             documents += figures_des_pages(figures, documents)

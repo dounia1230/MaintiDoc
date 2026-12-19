@@ -155,8 +155,8 @@ flowchart TD
 | Couche du schéma | Présent dans le dépôt | Évolution prévue |
 | --- | --- | --- |
 | Clients | Streamlit avec connexion par clé, questions, import de manuels (chefs d'équipe et administrateurs) et carte de brouillon de ticket à approuver ; client terminal avec recherche par photo | Bot Telegram ou Discord |
-| API et sécurité | API FastAPI : questions, approbation des brouillons, imports de manuels et de photos, indexation et état des services ; validation des fichiers ; comptes locaux en SQLite à clé hachée, rôles technicien, chef d'équipe et administrateur, sites ; jetons HMAC d'identité et d'approbation | Authentification JWT/OAuth, comptes de messagerie associés et permissions documentaires |
-| Ingestion | PyMuPDF/LlamaIndex, texte, tableaux, figures, pages et versions | OCR local pour les PDF scannés, métadonnées d'équipement et droits d'accès |
+| API et sécurité | API FastAPI : questions, approbation des brouillons, imports de manuels et de photos, indexation et état des services ; validation des fichiers ; comptes locaux en SQLite à clé hachée, rôles technicien, chef d'équipe et administrateur, sites ; jetons HMAC d'identité et d'approbation ; recherche filtrée selon les droits documentaires du rôle | Authentification JWT/OAuth, comptes de messagerie associés |
+| Ingestion | PyMuPDF/LlamaIndex, texte, tableaux, figures, pages et versions ; métadonnées `famille`, `equipment_id`, `version_document` et `droits_acces` lues dans `data/documents/manifest.csv` | OCR local pour les PDF scannés |
 | Orchestration | Routage LangGraph vers les agents documentaire, garantie et maintenance ; interruption et reprise pour l'approbation humaine | Gestion de conversation, planification et clarifications |
 | Vérification | Références documentaires conservées ; Pydantic utilisé pour le routage | Validation structurée des réponses, contrôle des références, incertitudes et demandes de clarification |
 | RAG multimodal | BGE-M3, BM25 français, Qdrant, descriptions VLM et similarité image-image CLIP | CLIP texte-image multilingue, filtres de permissions, fusion RRF et reranker adapté |
@@ -202,7 +202,7 @@ Lors d'une question, la recherche combine BM25 français et similarité BGE-M3. 
 | `maintidoc_figures_<clé>` | Figures et vecteurs CLIP de dimension 512 |
 | `maintidoc_index_actif` | Version publiée et configuration des modèles |
 
-La clé dépend de la configuration des modèles et du pipeline. Le payload des passages et figures contient `text` et `metadata`. Les identifiants de points sont dérivés des identifiants LlamaIndex ; rejouer un ajout ne duplique pas ces points.
+La clé dépend de la configuration des modèles et du pipeline. Le payload des passages et figures contient `text` et `metadata`. Chaque élément porte, en plus de sa page et de la version de l'index (`version`), les métadonnées de son document lues dans `data/documents/manifest.csv` (colonne `doc_id` = nom du PDF sans extension) : `famille`, `equipment_id`, `version_document` et `droits_acces`. Un PDF absent du manifeste reçoit `droits_acces = technicien`, lisible par tous les comptes. Ce format de métadonnées a changé la clé des collections : il faut réindexer. Les identifiants de points sont dérivés des identifiants LlamaIndex ; rejouer un ajout ne duplique pas ces points.
 
 Une nouvelle ingestion prépare les deux collections avant de publier leur version commune dans un unique point Qdrant. Les recherches filtrent sur cette version. Un échec de calcul conserve la version publiée précédente ; une interruption peut laisser des points inactifs. Il ne s'agit pas d'une transaction entre collections. Les anciennes versions sont supprimées après publication.
 
@@ -430,7 +430,8 @@ graph TD;
 ### Règles de sécurité
 
 - **Comptes** : `uv run maintidoc-comptes init` crée quatre comptes de démonstration et affiche leurs clés une seule fois. La base `data/securite/comptes.sqlite` (exclue de Git) garde les rôles (`technicien`, `chef_equipe`, `admin`, contrôlés par une contrainte) et seulement l'empreinte SHA-256 des clés. Chaque route de l'API exige l'en-tête `Authorization: Bearer <clé>`.
-- **Identité transmise au serveur de maintenance** : l'API signe pour chaque appel une assertion d'identité HMAC valable 5 minutes, avec `MAINTIDOC_SECRET`. Le serveur la vérifie et relit le rôle et les sites dans le fichier de comptes : un appelant ne peut ni se déclarer technicien ni changer de site.
+- **Identité transmise aux serveurs MCP** : l'API signe pour chaque appel une assertion d'identité HMAC valable 5 minutes, avec `MAINTIDOC_SECRET`. Les serveurs de maintenance et de documentation la vérifient et relisent le rôle et les sites dans le fichier de comptes : un appelant ne peut ni se déclarer technicien ni changer de site.
+- **Droits documentaires** : le serveur documentaire ne cherche que dans les documents dont `droits_acces` est lisible par le rôle du compte (`technicien` : documents `technicien` ; `chef_equipe` : `technicien` et `chef_equipe` ; `admin` : tous). Le filtre s'applique dans Qdrant aux passages, aux pages voisines et à la recherche par photo ; la liste `/documents` suit les mêmes droits.
 - **Droits par site et par rôle** : un compte ne lit que les équipements de ses sites. Les trois rôles peuvent approuver un brouillon sur leurs sites ; l'import de PDF et l'indexation sont réservés aux chefs d'équipe et aux administrateurs.
 - **Jeton lié au contenu** : au clic, l'API vérifie le propriétaire du brouillon, son empreinte (SHA-256 de l'équipement, du titre et de la description) et son expiration (15 minutes), puis signe un jeton d'approbation valable 2 minutes. `create_ticket` refuse un jeton émis pour un autre utilisateur, un autre équipement ou un autre contenu.
 - **Idempotence** : un brouillon donne au plus un ticket, grâce à une contrainte d'unicité en base. Un second clic, ou deux clics simultanés, renvoient le même ticket.
@@ -485,10 +486,11 @@ Les décisions « ticket nécessaire » et « ticket déjà ouvert » viennent d
 uv run maintidoc-index
 uv run python clients/cli.py "Comment retirer un bourrage papier sur mon Epson ET-2850 ?"
 uv run python clients/cli.py "À quelle figure ressemble mon appareil ?" --photo nom_de_la_photo
+uv run python clients/cli.py "Comment consigner la pompe P-101 ?" --compte chef.casa
 uv run python -m maintidoc.agents.garantie PX200-0042
 ```
 
-`--photo` désigne un fichier dans `data/images/`, avec ou sans extension. L'ingestion et les questions documentaires nécessitent Qdrant et Ollama. Ne pas exécuter plusieurs ingestions ou plusieurs serveurs MCP simultanément sur le même préfixe Qdrant.
+`--photo` désigne un fichier dans `data/images/`, avec ou sans extension. `--compte` choisit le compte de démonstration (par défaut `tech.casa`) : ses droits décident des documents consultés. Le client terminal lit `MAINTIDOC_SECRET` dans `.env` pour signer l'identité. L'ingestion et les questions documentaires nécessitent Qdrant et Ollama. Ne pas exécuter plusieurs ingestions ou plusieurs serveurs MCP simultanément sur le même préfixe Qdrant.
 
 ### Jeu d'adaptation du reranker
 
@@ -591,7 +593,7 @@ Le registre de garanties fictif est un complément ; l'historique de maintenance
 
 Chaque question démarre un nouvel état : l'historique affiché par Streamlit n'est pas une mémoire conversationnelle. L'OCR des PDF scannés et la reconstruction des tableaux sans bordures ne sont pas implémentés.
 
-Les fichiers importés sont validés et confinés aux répertoires locaux. Les extraits et les images sont traités comme des données non fiables dans les prompts ; la résistance aux injections reste à évaluer. Les droits documentaires par utilisateur ne sont pas encore implémentés : tout compte interroge tous les manuels indexés. `.env`, les documents importés et les données Qdrant restent exclus de Git.
+Les fichiers importés sont validés et confinés aux répertoires locaux. Les extraits et les images sont traités comme des données non fiables dans les prompts ; la résistance aux injections reste à évaluer. Les droits documentaires dépendent du rôle, pas encore du site ni de l'équipement. `.env`, les documents importés et les données Qdrant restent exclus de Git.
 
 Les fils en attente d'approbation sont gardés en mémoire par l'API : un redémarrage les perd, et une approbation reçoit alors « reposez la question ». Un ticket déjà créé reste en base. Un brouillon ne se modifie pas avant l'approbation : l'annuler puis reformuler la demande. Actualiser la page Streamlit (F5) ouvre une nouvelle session : il faut se reconnecter, et le brouillon affiché est perdu ; il expire au bout de 15 minutes sans créer de ticket. Les clés de démonstration n'expirent pas et les données de maintenance sont simulées.
 

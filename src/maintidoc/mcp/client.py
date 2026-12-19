@@ -13,15 +13,28 @@ from maintidoc.security import jetons
 PREFIXE_ERREUR_OUTIL = re.compile(r"^Error executing tool [^:]+: ")
 
 
-def configuration(sse_read_timeout: float | None = None) -> dict:
-    serveur = {"transport": "streamable_http", "url": MCP_URL}
+def entetes_identite(identifiant: str) -> dict:
+    """Assertion d'identité signée : chaque serveur MCP relit lui-même les droits."""
+    try:
+        jeton = jetons.jeton_identite(identifiant)
+    except jetons.SecretAbsent as erreur:
+        raise RuntimeError(str(erreur)) from erreur
+    return {"Authorization": f"Bearer {jeton}"}
+
+
+def configuration(identifiant: str, sse_read_timeout: float | None = None) -> dict:
+    serveur = {
+        "transport": "streamable_http",
+        "url": MCP_URL,
+        "headers": entetes_identite(identifiant),
+    }
     if sse_read_timeout is not None:
         serveur["sse_read_timeout"] = sse_read_timeout
     return {"documentation": serveur}
 
 
-async def outil_distant(nom: str):
-    outils = await MultiServerMCPClient(configuration()).get_tools()
+async def outil_distant(nom: str, identifiant: str):
+    outils = await MultiServerMCPClient(configuration(identifiant)).get_tools()
     return next(outil for outil in outils if outil.name == nom)
 
 
@@ -53,9 +66,9 @@ def message_erreur(erreur, operation="indexation"):
     return str(erreur) or type(erreur).__name__
 
 
-async def indexer_manuels():
+async def indexer_manuels(identifiant: str):
     # L'index reste géré par le même processus que les recherches documentaires.
-    client = MultiServerMCPClient(configuration(sse_read_timeout=1800))
+    client = MultiServerMCPClient(configuration(identifiant, sse_read_timeout=1800))
     try:
         async with client.session("documentation") as session:
             resultat = await session.call_tool(
@@ -75,9 +88,7 @@ def configuration_maintenance(identifiant: str) -> dict:
         "maintenance": {
             "transport": "streamable_http",
             "url": MAINTENANCE_MCP_URL,
-            "headers": {
-                "Authorization": f"Bearer {jetons.jeton_identite(identifiant)}"
-            },
+            "headers": entetes_identite(identifiant),
         }
     }
 
@@ -90,10 +101,7 @@ def _contient(erreur: BaseException, attendu: type) -> bool:
 
 async def appeler_maintenance(identifiant: str, outil: str, arguments: dict) -> dict:
     """Appel d'un outil de maintenance par du code, jamais par le modèle."""
-    try:
-        configuration = configuration_maintenance(identifiant)
-    except jetons.SecretAbsent as erreur:
-        raise RuntimeError(str(erreur)) from erreur
+    configuration = configuration_maintenance(identifiant)
     try:
         async with MultiServerMCPClient(configuration).session(
             "maintenance"

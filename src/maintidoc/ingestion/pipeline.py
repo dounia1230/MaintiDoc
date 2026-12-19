@@ -7,6 +7,7 @@ from llama_index.core.schema import TextNode
 from maintidoc import config
 from maintidoc.embeddings.image_encoder import encoder_images
 from maintidoc.embeddings.text_encoder import embeddings
+from maintidoc.ingestion.manifeste import lire_manifeste, metadonnees_document
 from maintidoc.ingestion.pdf_parser import extraire_pdf
 from maintidoc.models.vlm import decrire_image
 from maintidoc.retrieval.vector_store import (
@@ -24,13 +25,19 @@ def main():
         raise ValueError(
             "Ajoute un manuel PDF dans data/documents, ou importe-le depuis Streamlit."
         )
+    # Lu avant tout calcul : un manifeste invalide arrête l'indexation aussitôt.
+    manifeste = lire_manifeste()
     preparer_stockage()
     ancien = etat_index()
     ancienne_version = ancien["version"] if ancien else None
     noeuds = []
     for pdf in pdfs:
         print(f"Extraction LlamaIndex : {pdf.name}", flush=True)
-        noeuds.extend(extraire_pdf(pdf))
+        document = metadonnees_document(pdf, manifeste)
+        for noeud in extraire_pdf(pdf):
+            # Famille, équipement, version et droits suivent chaque élément indexé.
+            noeud.metadata.update(document)
+            noeuds.append(noeud)
     if not noeuds:
         raise ValueError("Aucun texte, tableau ni figure extrait : vérifier les PDF.")
     version = uuid4().hex

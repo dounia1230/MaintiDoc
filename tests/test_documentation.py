@@ -17,6 +17,9 @@ from maintidoc.ingestion import pdf_parser, pipeline
 from maintidoc.mcp import tools
 from maintidoc.retrieval import rag, retriever
 from maintidoc.retrieval.retriever import figures_des_pages, rechercher_passages
+from maintidoc.security.roles import droits_lisibles
+
+TECHNICIEN = droits_lisibles("technicien")
 
 
 @pytest.fixture
@@ -60,19 +63,20 @@ def bases(monkeypatch, tmp_path):
         def supprimer(self, version):
             self.noeuds = [n for n in self.noeuds if n.metadata["version"] != version]
 
-        def documents(self, version=None, criteres=None):
+        def documents(self, version=None, criteres=None, droits=None):
             version = version or etat.get("version")
             return [
                 Document(page_content=n.get_content(), metadata=n.metadata)
                 for n in self.noeuds
                 if n.metadata["version"] == version
                 and all(n.metadata.get(k) == v for k, v in (criteres or {}).items())
+                and (droits is None or n.metadata.get("droits_acces") in droits)
             ]
 
-        def proches(self, vecteur, nombre=6, sources=None):
+        def proches(self, vecteur, nombre=6, sources=None, droits=None):
             return [
                 d
-                for d in self.documents()
+                for d in self.documents(droits=droits)
                 if not sources or d.metadata["source"] in sources
             ][:nombre]
 
@@ -113,6 +117,7 @@ def noeud(texte, page=1, source="manuel.pdf", type="texte", **metadata):
             "page": page,
             "type": type,
             "version": "ancienne",
+            "droits_acces": "technicien",
             **metadata,
         },
     )
@@ -214,13 +219,17 @@ def test_rag_recherche_texte_descriptions_et_sources(bases, monkeypatch):
         return Agent()
 
     monkeypatch.setattr(rag, "create_agent", agent_simule)
-    resultat = asyncio.run(rag.repondre_documentation("Que signifie E02 ?"))
+    resultat = asyncio.run(
+        rag.repondre_documentation("Que signifie E02 ?", droits=TECHNICIEN)
+    )
     assert {s["type"] for s in resultat["sources"]} == {"texte", "figure"}
     assert "page 4" in resultat["reponse"]
 
 
 def test_base_vide_ne_genere_pas_de_reponse(bases):
-    resultat = asyncio.run(rag.repondre_documentation("Question sans source"))
+    resultat = asyncio.run(
+        rag.repondre_documentation("Question sans source", droits=TECHNICIEN)
+    )
     assert resultat["sources"] == [] and "vide" in resultat["reponse"]
 
 
@@ -248,7 +257,9 @@ def test_question_generale_recherche_meme_si_le_modele_oublie_outil(bases, monke
             }
 
     monkeypatch.setattr(rag, "create_agent", lambda **kwargs: Agent())
-    resultat = asyncio.run(rag.repondre_documentation("c quoi le pdf"))
+    resultat = asyncio.run(
+        rag.repondre_documentation("c quoi le pdf", droits=TECHNICIEN)
+    )
     assert len(appels) == 2
     assert "guide Epson" in resultat["reponse"]
     assert resultat["sources"][0]["page"] == 11
@@ -428,7 +439,8 @@ def test_lots_et_version_active_preservee_en_cas_echec(
 
 
 def test_mcp_conserve_les_references_sans_llm(monkeypatch):
-    async def resultat_rag(question, photo_reference):
+    async def resultat_rag(question, photo_reference, droits):
+        assert droits == TECHNICIEN
         return {
             "reponse": "Ajouter du papier.",
             "sources": [
@@ -442,7 +454,7 @@ def test_mcp_conserve_les_references_sans_llm(monkeypatch):
         }
 
     monkeypatch.setattr(tools, "repondre_documentation", resultat_rag)
-    texte = asyncio.run(tools.rag_multimodal("E02 ?"))
+    texte = asyncio.run(tools.rag_multimodal("E02 ?", droits=TECHNICIEN))
     assert texte.startswith("Ajouter du papier.")
     assert "manuel.pdf, page 4, figure : figures/voyant.png" in texte
 
@@ -464,7 +476,7 @@ def test_mcp_partage_indexation_et_attend_avant_recherche(monkeypatch, deconnexi
             appels.append("fin indexation")
             return {"passages": 3, "figures": 1, "tableaux": 1}
 
-        async def rechercher(question, photo_reference):
+        async def rechercher(question, photo_reference, droits):
             appels.append("recherche")
             return {"reponse": "Prêt", "sources": []}
 
@@ -483,7 +495,9 @@ def test_mcp_partage_indexation_et_attend_avant_recherche(monkeypatch, deconnexi
                 with pytest.raises(asyncio.CancelledError):
                     await indexation
                 assert tools.verrou_index.locked()
-            recherche = asyncio.create_task(tools.rag_multimodal("Question"))
+            recherche = asyncio.create_task(
+                tools.rag_multimodal("Question", droits=TECHNICIEN)
+            )
             await asyncio.sleep(0)
             assert appels == ["indexation"]
             terminer.set()
@@ -505,7 +519,7 @@ def test_indexation_attend_la_recherche_en_cours(monkeypatch):
         debut = asyncio.Event()
         appels = []
 
-        async def rechercher(question, photo_reference):
+        async def rechercher(question, photo_reference, droits):
             debut.set()
             await terminer.wait()
             appels.append("recherche terminée")
@@ -519,7 +533,9 @@ def test_indexation_attend_la_recherche_en_cours(monkeypatch):
         monkeypatch.setattr(tools, "tache_indexation", None)
         monkeypatch.setattr(tools, "repondre_documentation", rechercher)
         monkeypatch.setattr(tools, "reconstruire_index", reconstruire)
-        recherche = asyncio.create_task(tools.rag_multimodal("Question"))
+        recherche = asyncio.create_task(
+            tools.rag_multimodal("Question", droits=TECHNICIEN)
+        )
         await asyncio.wait_for(debut.wait(), timeout=5)
         indexation = asyncio.create_task(tools.indexer_manuels())
         try:
@@ -554,3 +570,84 @@ def test_indexation_peut_reessayer_apres_echec(monkeypatch):
 
     asyncio.run(executer())
     assert len(appels) == 2
+
+
+def test_ingestion_copie_les_metadonnees_du_manifeste(bases, documents_test):
+    textes, images, etat, _ = bases
+    (config.DATA / "documents" / "manifest.csv").write_text(
+        "doc_id,titre,fabricant,modele,famille,equipment_id,langue,version,"
+        "droits_acces,url_source,date_telechargement,licence\n"
+        "manuel_test,Manuel,F,M,imprimante,IMP-CASA-01,fr,v3,chef_equipe,,,\n",
+        encoding="utf-8",
+    )
+    pipeline.main()
+    elements = textes.documents() + images.documents()
+    assert {d.metadata["type"] for d in elements} == {"texte", "tableau", "figure"}
+    for document in elements:
+        assert {
+            cle: document.metadata[cle]
+            for cle in ("famille", "equipment_id", "version_document", "droits_acces")
+        } == {
+            "famille": "imprimante",
+            "equipment_id": "IMP-CASA-01",
+            "version_document": "v3",
+            "droits_acces": "chef_equipe",
+        }
+        assert document.metadata["version"] == etat["version"]
+
+
+@pytest.mark.parametrize(
+    "role, visible", [("technicien", False), ("chef_equipe", True), ("admin", True)]
+)
+@pytest.mark.parametrize("avec_photo", [False, True])
+def test_document_reserve_au_chef_equipe_invisible_pour_un_technicien(
+    bases, monkeypatch, tmp_path, role, visible, avec_photo
+):
+    textes, images, etat, _ = bases
+    etat["version"] = "ancienne"
+    reserve = {"source": "fiche_interne_p101.pdf", "droits_acces": "chef_equipe"}
+    textes.ajouter(
+        [
+            noeud("Consignation pompe : procédure interne secrète.", **reserve),
+            noeud("Consignation pompe : couper et verrouiller.", source="inrs.pdf"),
+        ]
+    )
+    images.ajouter(
+        [
+            noeud(
+                "Schéma interne.", type="figure", image="figures/interne.png", **reserve
+            )
+        ]
+    )
+    photo = ""
+    if avec_photo:
+        (tmp_path / "images").mkdir(exist_ok=True)
+        Image.new("RGB", (8, 8), "blue").save(tmp_path / "images" / "photo.png")
+        photo = "photo"
+    monkeypatch.setattr(rag, "modele", lambda: None)
+
+    def agent_simule(model, tools, system_prompt):
+        class Agent:
+            async def ainvoke(self, etat, **kwargs):
+                contenu = await tools[0].ainvoke({"requete": "consignation pompe"})
+                return {
+                    "messages": [
+                        ToolMessage(content=contenu, tool_call_id="test"),
+                        AIMessage(content=contenu),
+                    ]
+                }
+
+        return Agent()
+
+    monkeypatch.setattr(rag, "create_agent", agent_simule)
+    resultat = asyncio.run(
+        rag.repondre_documentation(
+            "Comment consigner la pompe ?", photo, droits=droits_lisibles(role)
+        )
+    )
+    sources = {s["source"] for s in resultat["sources"]}
+    assert "inrs.pdf" in sources
+    assert ("fiche_interne_p101.pdf" in sources) == visible
+    assert ("secrète" in resultat["reponse"]) == visible
+    if avec_photo:
+        assert ("figures/interne.png" in resultat["reponse"]) == visible

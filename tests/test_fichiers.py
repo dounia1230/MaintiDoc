@@ -14,6 +14,7 @@ from maintidoc import config
 from maintidoc.ingestion import uploads
 from maintidoc.mcp import client
 from maintidoc.retrieval.figures import figures_reponse, sources_reponse
+from maintidoc.security import jetons
 
 
 def image_png(taille=(160, 120)):
@@ -133,7 +134,7 @@ def test_icone_ou_figure_hors_reponse_remplacee_par_page_citee(
 
 
 @pytest.mark.parametrize("erreur", [False, True])
-def test_indexation_utilise_mcp_et_remonte_ses_erreurs(monkeypatch, erreur):
+def test_indexation_utilise_mcp_et_remonte_ses_erreurs(monkeypatch, secret, erreur):
     class Session:
         async def call_tool(self, nom, arguments, read_timeout_seconds):
             assert nom == "indexer_manuels"
@@ -148,6 +149,9 @@ def test_indexation_utilise_mcp_et_remonte_ses_erreurs(monkeypatch, erreur):
         def __init__(self, configuration):
             assert configuration["documentation"]["transport"] == "streamable_http"
             assert configuration["documentation"]["sse_read_timeout"] == 1800
+            entete = configuration["documentation"]["headers"]["Authorization"]
+            charge = jetons.verifier(entete.removeprefix("Bearer "), "identite")
+            assert charge["utilisateur"] == "chef.casa"
 
         @asynccontextmanager
         async def session(self, nom):
@@ -157,9 +161,9 @@ def test_indexation_utilise_mcp_et_remonte_ses_erreurs(monkeypatch, erreur):
     monkeypatch.setattr(client, "MultiServerMCPClient", Client)
     if erreur:
         with pytest.raises(RuntimeError, match="Résultat MCP"):
-            asyncio.run(client.indexer_manuels())
+            asyncio.run(client.indexer_manuels("chef.casa"))
     else:
-        assert asyncio.run(client.indexer_manuels()) == "Résultat MCP"
+        assert asyncio.run(client.indexer_manuels("chef.casa")) == "Résultat MCP"
 
 
 def test_groupe_erreurs_mcp_deplie_la_cause_sans_perdre_les_details():
@@ -183,7 +187,9 @@ def test_connexion_mcp_refusee_donne_la_commande_de_demarrage():
 
 
 @pytest.mark.parametrize("expiration", [False, True])
-def test_vrai_transport_mcp_et_expiration_de_la_connexion(monkeypatch, expiration):
+def test_vrai_transport_mcp_et_expiration_de_la_connexion(
+    monkeypatch, secret, expiration
+):
     # Vrai échange HTTP local ; seul le travail d'indexation est simulé.
     import uvicorn
     from fastapi.testclient import TestClient
@@ -226,10 +232,13 @@ def test_vrai_transport_mcp_et_expiration_de_la_connexion(monkeypatch, expiratio
 
                 monkeypatch.setattr(client, "MultiServerMCPClient", client_court)
                 with pytest.raises(RuntimeError, match="délai d'attente") as erreur:
-                    await client.indexer_manuels()
+                    await client.indexer_manuels("chef.casa")
                 assert "TaskGroup" not in str(erreur.value)
             else:
-                assert await client.indexer_manuels() == "Indexation de test terminée"
+                assert (
+                    await client.indexer_manuels("chef.casa")
+                    == "Indexation de test terminée"
+                )
 
             def verifier_api():
                 # L'indexation est réservée aux chefs d'équipe et administrateurs.
@@ -258,7 +267,7 @@ def test_vrai_transport_mcp_et_expiration_de_la_connexion(monkeypatch, expiratio
     asyncio.run(executer())
 
 
-def test_deux_clients_mcp_attendent_une_seule_indexation(monkeypatch):
+def test_deux_clients_mcp_attendent_une_seule_indexation(monkeypatch, secret):
     import threading
 
     import uvicorn
@@ -307,8 +316,8 @@ def test_deux_clients_mcp_attendent_une_seule_indexation(monkeypatch):
                     await asyncio.sleep(0.01)
             port = serveur.servers[0].sockets[0].getsockname()[1]
             monkeypatch.setattr(client, "MCP_URL", f"http://127.0.0.1:{port}/mcp")
-            premier = asyncio.create_task(client.indexer_manuels())
-            second = asyncio.create_task(client.indexer_manuels())
+            premier = asyncio.create_task(client.indexer_manuels("chef.casa"))
+            second = asyncio.create_task(client.indexer_manuels("admin"))
             await asyncio.wait_for(deux_clients.wait(), timeout=5)
             assert not premier.done() and not second.done()
             terminer.set()

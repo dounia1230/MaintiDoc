@@ -19,12 +19,8 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from maintidoc.database import maintenance
 from maintidoc.mcp import maintenance_outils as outils
-from maintidoc.security import comptes, jetons
-
-PREFIXE = "Bearer "
-IDENTITE_INVALIDE = (
-    "Identité absente ou invalide : la requête doit venir de l'API MAINTiDOC."
-)
+from maintidoc.mcp.identite import utilisateur_de_la_requete
+from maintidoc.security import jetons
 
 mcp = FastMCP(
     name="maintidoc-maintenance",
@@ -33,27 +29,6 @@ mcp = FastMCP(
     stateless_http=True,
     json_response=True,
 )
-
-
-def utilisateur_de_la_requete(ctx: Context) -> dict:
-    """Compte de l'appelant, d'après l'assertion signée et le fichier des comptes."""
-    entete = ctx.request_context.request.headers.get("authorization") or ""
-    if not entete.startswith(PREFIXE):
-        raise ToolError(IDENTITE_INVALIDE)
-    try:
-        charge = jetons.verifier(entete[len(PREFIXE) :], "identite")
-        fiche = comptes.compte(str(charge.get("utilisateur")))
-    except jetons.SecretAbsent as erreur:
-        raise ToolError(str(erreur)) from erreur
-    except jetons.JetonInvalide as erreur:
-        raise ToolError(IDENTITE_INVALIDE) from erreur
-    except FileNotFoundError as erreur:
-        raise ToolError(
-            "Aucun compte configuré : lancez uv run maintidoc-comptes init."
-        ) from erreur
-    if fiche is None:
-        raise ToolError(IDENTITE_INVALIDE)
-    return fiche
 
 
 def _executer(fonction, *arguments):

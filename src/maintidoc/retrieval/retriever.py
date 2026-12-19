@@ -65,8 +65,9 @@ def scores_bm25(
     return scores
 
 
-def rechercher_passages(base, question, reformulation=""):
-    contenu = base.documents()
+def rechercher_passages(base, question, reformulation="", droits=None):
+    """Passages pertinents ; droits limite la recherche aux droits_acces lisibles."""
+    contenu = base.documents(droits=droits)
     pages_indexees = {}
     for document in contenu:
         texte, metadata = document.page_content, document.metadata
@@ -101,7 +102,7 @@ def rechercher_passages(base, question, reformulation=""):
         # Le modèle sert à choisir le manuel, pas à privilégier sa page de couverture.
         requete.difference_update(mots(" ".join(sources)))
     semantiques = base.proches(
-        embeddings().get_query_embedding(question), sources=sources
+        embeddings().get_query_embedding(question), sources=sources, droits=droits
     )
 
     termes = [Counter(mots(doc.page_content)) for doc in documents]

@@ -205,10 +205,18 @@ def test_import_refuse_mauvais_type_ou_taille(
 
 
 def test_documents_indexes_et_qdrant_indisponible(api, monkeypatch):
-    monkeypatch.setattr(api_main, "manuels_indexes", lambda: ["A.pdf"])
-    assert api.client.get("/documents").json() == {"documents": ["A.pdf"]}
+    recus = []
 
-    def indisponible():
+    def indexes(droits):
+        recus.append(droits)
+        return ["A.pdf"]
+
+    monkeypatch.setattr(api_main, "manuels_indexes", indexes)
+    assert api.client.get("/documents").json() == {"documents": ["A.pdf"]}
+    # La liste suit les droits du compte (ici chef.casa).
+    assert recus == [["technicien", "chef_equipe"]]
+
+    def indisponible(droits):
         raise ResponseHandlingException(ConnectionError("down"))
 
     monkeypatch.setattr(api_main, "manuels_indexes", indisponible)
@@ -218,7 +226,8 @@ def test_documents_indexes_et_qdrant_indisponible(api, monkeypatch):
 
 
 def test_index_lance_mcp_et_deplie_les_groupes_erreurs(api, monkeypatch):
-    async def indexer():
+    async def indexer(identifiant):
+        assert identifiant == "chef.casa"
         return "Indexation terminée"
 
     monkeypatch.setattr(api_main, "indexer_manuels", indexer)
@@ -226,7 +235,7 @@ def test_index_lance_mcp_et_deplie_les_groupes_erreurs(api, monkeypatch):
     assert reponse.status_code == 200
     assert reponse.json() == {"message": "Indexation terminée"}
 
-    async def echec():
+    async def echec(identifiant):
         raise ExceptionGroup("TaskGroup", [httpx.ConnectError("")])
 
     monkeypatch.setattr(api_main, "indexer_manuels", echec)
@@ -379,7 +388,7 @@ def test_requete_d_un_autre_site_refusee_sans_rien_ecrire(
 ):
     indexations = []
 
-    async def indexer():
+    async def indexer(identifiant):
         indexations.append("indexation")
         return "Indexation terminée"
 
@@ -431,7 +440,7 @@ def test_moi_avec_une_vraie_cle(tmp_path, monkeypatch):
 def test_technicien_ne_modifie_pas_le_corpus(api, monkeypatch):
     indexations = []
 
-    async def indexer():
+    async def indexer(identifiant):
         indexations.append("indexation")
         return "Indexation terminée"
 

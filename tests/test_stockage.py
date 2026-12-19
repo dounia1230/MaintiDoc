@@ -160,3 +160,38 @@ def test_documents_et_vecteurs_de_la_version_active(client):
     ((document, vecteur),) = index.documents_et_vecteurs()
     assert document.metadata["version"] == "v1"
     assert vecteur == pytest.approx([1.0, 0.0, 0.0])
+
+
+def test_filtre_par_droits_d_acces(client):
+    textes = vector_store.IndexQdrant("textes", 3)
+    textes.ajouter(
+        [
+            TextNode(
+                id_=f"v1_{droits}",
+                text=f"Passage {droits}",
+                embedding=[1.0, 0.0, 0.0],
+                metadata={
+                    "version": "v1",
+                    "source": f"{droits}.pdf",
+                    "page": 1,
+                    "droits_acces": droits,
+                },
+            )
+            for droits in ("technicien", "chef_equipe")
+        ]
+    )
+    vector_store.publier_index("v1", {"passages": 2, "tableaux": 0, "figures": 0})
+
+    def sources(documents):
+        return {d.metadata["source"] for d in documents}
+
+    assert sources(textes.documents()) == {"technicien.pdf", "chef_equipe.pdf"}
+    assert sources(textes.documents(droits=["technicien"])) == {"technicien.pdf"}
+    assert sources(textes.proches([1.0, 0.0, 0.0], droits=["technicien"])) == {
+        "technicien.pdf"
+    }
+    assert (
+        len(textes.proches([1.0, 0.0, 0.0], droits=["technicien", "chef_equipe"])) == 2
+    )
+    assert textes.documents(droits=[]) == []
+    assert textes.sources("v1", droits=["technicien"]) == ["technicien.pdf"]

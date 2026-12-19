@@ -5,11 +5,12 @@ import pytest
 
 from maintidoc.agents import nodes
 from maintidoc.mcp import client
+from maintidoc.security import jetons
 
 
 @pytest.mark.parametrize("photo", ["", "img_px200_01"])
-def test_photo_transmise_sans_etre_inventee(monkeypatch, photo):
-    arguments = []
+def test_photo_transmise_sans_etre_inventee(monkeypatch, secret, photo):
+    arguments, configurations = [], []
 
     class OutilDistant:
         name = "rag_multimodal"
@@ -20,7 +21,7 @@ def test_photo_transmise_sans_etre_inventee(monkeypatch, photo):
 
     class ClientSimule:
         def __init__(self, configuration):
-            pass
+            configurations.append(configuration)
 
         async def get_tools(self):
             return [OutilDistant()]
@@ -32,9 +33,22 @@ def test_photo_transmise_sans_etre_inventee(monkeypatch, photo):
     )
 
     async def executer():
-        agent = await nodes.creer_agent_documentaire(photo)
+        agent = await nodes.creer_agent_documentaire(photo, "tech.casa")
         assert set(agent.tools[0].args) == {"question"}
         return await agent.tools[0].ainvoke({"question": "Que signifie E02 ?"})
 
     assert asyncio.run(executer()) == "Réponse sourcée"
     assert arguments == [{"question": "Que signifie E02 ?", "photo_reference": photo}]
+    # Le serveur documentaire relit les droits du compte signé, pas ceux du client.
+    entete = configurations[0]["documentation"]["headers"]["Authorization"]
+    charge = jetons.verifier(entete.removeprefix("Bearer "), "identite")
+    assert charge["utilisateur"] == "tech.casa"
+
+
+def test_agent_documentaire_exige_un_compte(monkeypatch):
+    async def interdit(*args):
+        raise AssertionError("serveur documentaire appelé sans compte")
+
+    monkeypatch.setattr(nodes, "creer_agent_documentaire", interdit)
+    resultat = asyncio.run(nodes.agent_documentaire({"question": "Q"}))
+    assert "compte" in resultat["reponse"]

@@ -34,9 +34,12 @@ from maintidoc.security import comptes
     os.getenv("RUN_MODEL_TESTS") != "1",
     reason="Modèles réels et Qdrant requis : RUN_MODEL_TESTS=1",
 )
-def test_pdf_photo_bge_qdrant_mcp_langgraph(tmp_path, monkeypatch):
+def test_pdf_photo_bge_qdrant_mcp_langgraph(tmp_path, monkeypatch, secret):
     dossier = tmp_path / "corpus"
     (dossier / "documents").mkdir(parents=True)
+    # Le serveur documentaire relit les comptes dans le même dossier de données.
+    monkeypatch.setattr(config, "DATA", dossier)
+    comptes.creer_comptes_demo()
     (dossier / "images").mkdir()
     photo = dossier / "images" / "voyant.png"
     image = Image.new("RGB", (200, 160), "white")
@@ -75,16 +78,10 @@ def test_pdf_photo_bge_qdrant_mcp_langgraph(tmp_path, monkeypatch):
     journal = tmp_path / "mcp.log"
 
     async def parcours():
-        client = MultiServerMCPClient(
-            {
-                "documentation": {
-                    "transport": "streamable_http",
-                    "url": url,
-                    "sse_read_timeout": 1800,
-                }
-            }
+        mcp = MultiServerMCPClient(
+            client.configuration("chef.casa", sse_read_timeout=1800)
         )
-        async with client.session("documentation") as session:
+        async with mcp.session("documentation") as session:
             resultat = await session.call_tool(
                 "indexer_manuels", {}, read_timeout_seconds=timedelta(minutes=30)
             )
@@ -98,6 +95,7 @@ def test_pdf_photo_bge_qdrant_mcp_langgraph(tmp_path, monkeypatch):
             {
                 "question": "Que signifie le code E02 sur le DEMO100 ? Cite le manuel et la page.",
                 "photo_reference": "voyant.png",
+                "utilisateur": comptes.compte("tech.casa"),
             },
             config={"recursion_limit": 12},
         )

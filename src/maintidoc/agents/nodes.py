@@ -9,6 +9,11 @@ from maintidoc.agents.state import Etat, Routage
 from maintidoc.mcp import client
 from maintidoc.models.vlm import modele
 
+COMPTE_REQUIS = (
+    "La recherche documentaire exige un compte : posez la question depuis "
+    "l'application, ou avec --compte dans la ligne de commande."
+)
+
 
 def creer_agent_garantie():
     return create_agent(
@@ -24,8 +29,9 @@ def creer_agent_garantie():
     )
 
 
-async def creer_agent_documentaire(photo_reference=""):
-    outil_distant = await client.outil_distant("rag_multimodal")
+async def creer_agent_documentaire(photo_reference: str, identifiant: str):
+    # L'identité signée permet au serveur de filtrer les documents selon les droits.
+    outil_distant = await client.outil_distant("rag_multimodal", identifiant)
 
     @tool(return_direct=True)
     async def rag_multimodal(question: str):
@@ -91,8 +97,14 @@ async def agent_garantie(etat: Etat):
 
 
 async def agent_documentaire(etat: Etat):
+    utilisateur = etat.get("utilisateur")
+    if not utilisateur:
+        # Sans compte, impossible de savoir quels documents la personne peut lire.
+        return {"reponse": COMPTE_REQUIS}
     # Le serveur MCP n'est nécessaire que pour la branche documentaire.
-    agent = await creer_agent_documentaire(etat.get("photo_reference", ""))
+    agent = await creer_agent_documentaire(
+        etat.get("photo_reference", ""), utilisateur["identifiant"]
+    )
     question = etat["question"]
     if etat.get("photo_reference"):
         question += f"\nphoto_reference : {etat['photo_reference']}"
