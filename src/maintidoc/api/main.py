@@ -15,7 +15,7 @@ from qdrant_client.http.exceptions import ApiException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from maintidoc.agents.graph import interroger
-from maintidoc.api.schemas import Reponse
+from maintidoc.api.schemas import Compte, Reponse
 from maintidoc.config import (
     API_URL,
     LONGUEUR_MAX_QUESTION,
@@ -28,13 +28,15 @@ from maintidoc.ingestion.uploads import trouver_photo
 from maintidoc.mcp.client import indexer_manuels, message_erreur
 from maintidoc.retrieval.figures import figures_reponse, sources_reponse
 from maintidoc.retrieval.vector_store import manuels_indexes
-from maintidoc.security.identite import Utilisateur, utilisateur_courant
+from maintidoc.security.identite import Utilisateur, technicien, utilisateur_courant
 
 app = FastAPI(
     title="MAINTiDOC",
     description="Questions documentaires sourcées, imports de manuels et de photos.",
 )
 Identite = Annotated[Utilisateur, Depends(utilisateur_courant)]
+# Modifier le corpus partagé (import de PDF, indexation) est réservé aux techniciens.
+Technicien = Annotated[Utilisateur, Depends(technicien)]
 
 ADRESSE = urlsplit(API_URL)
 HOTES_AUTORISES = sorted({"127.0.0.1", "localhost", ADRESSE.hostname or "127.0.0.1"})
@@ -115,6 +117,11 @@ async def sante(utilisateur: Identite):
     return {"statut": statut, "services": services}
 
 
+@app.get("/moi", response_model=Compte)
+def moi(utilisateur: Identite):
+    return utilisateur.en_dict()
+
+
 @app.post("/questions", response_model=Reponse)
 async def poser_question(demande: Question, utilisateur: Identite):
     # Une référence invalide est signalée avant tout appel au modèle.
@@ -156,7 +163,7 @@ def enregistrer(fichier: UploadFile, extensions: set[str], formats: str) -> Path
 
 
 @app.post("/documents", response_model=DocumentImporte, status_code=201)
-def importer_document(utilisateur: Identite, fichier: Annotated[UploadFile, File()]):
+def importer_document(utilisateur: Technicien, fichier: Annotated[UploadFile, File()]):
     return {"nom": enregistrer(fichier, {".pdf"}, "PDF").name}
 
 
@@ -177,7 +184,7 @@ def lister_documents(utilisateur: Identite):
 
 
 @app.post("/index", response_model=Message)
-async def indexer(utilisateur: Identite):
+async def indexer(utilisateur: Technicien):
     try:
         return {"message": await indexer_manuels()}
     except Exception as erreur:

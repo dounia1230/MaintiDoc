@@ -18,6 +18,7 @@ from maintidoc.api import client as api_client
 from maintidoc.api import main as api_main
 from maintidoc.api import schemas
 from maintidoc.ingestion import uploads
+from maintidoc.security import comptes
 from maintidoc.security.identite import Utilisateur, utilisateur_courant
 
 REPONSE = (
@@ -143,6 +144,7 @@ def test_health_resume_l_etat_des_services(api, monkeypatch, services, statut):
         ("post", "/documents"),
         ("post", "/photos"),
         ("post", "/index"),
+        ("get", "/moi"),
     ],
 )
 def test_chaque_route_identifie_l_utilisateur(api, methode, route):
@@ -336,3 +338,43 @@ def test_reponse_api_reutilise_le_schema_documentaire(api):
         "incertitude",
         "clarification",
     }
+
+
+def test_moi_avec_une_vraie_cle(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    cles = comptes.creer_comptes_demo()
+    client = TestClient(api_main.app, base_url=config.API_URL)
+    sans_cle = client.get("/moi")
+    assert sans_cle.status_code == 401
+    assert sans_cle.json()["detail"].startswith("Clé d'accès requise")
+    reponse = client.get(
+        "/moi", headers={"Authorization": f"Bearer {cles['tech.casa']}"}
+    )
+    assert reponse.status_code == 200
+    assert reponse.json() == {
+        "identifiant": "tech.casa",
+        "role": "technicien",
+        "sites": ["CASA"],
+    }
+
+
+def test_lecteur_ne_modifie_pas_le_corpus(api, monkeypatch):
+    indexations = []
+
+    async def indexer():
+        indexations.append("indexation")
+        return "Indexation terminée"
+
+    monkeypatch.setattr(api_main, "indexer_manuels", indexer)
+    api_main.app.dependency_overrides[utilisateur_courant] = lambda: Utilisateur(
+        "lecteur.casa", "lecteur", ("CASA",)
+    )
+    fichier = {"fichier": ("manuel.pdf", pdf_valide(), "application/pdf")}
+    document = api.client.post("/documents", files=fichier)
+    assert document.status_code == 403
+    assert document.json()["detail"] == "Action réservée aux techniciens."
+    assert not list(config.dossier("documents").glob("*"))
+    assert api.client.post("/index").status_code == 403
+    assert not indexations
+    photo = {"fichier": ("photo.png", png_valide(), "image/png")}
+    assert api.client.post("/photos", files=photo).status_code == 201

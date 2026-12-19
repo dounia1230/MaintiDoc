@@ -9,6 +9,14 @@ class Source(BaseModel):
     figure: str | None = None
 
 
+class Compte(BaseModel):
+    """Compte de l'appelant : rôle et sites, tels que l'API les vérifie."""
+
+    identifiant: str
+    role: str
+    sites: list[str]
+
+
 class Figure(BaseModel):
     legende: str
     contenu_base64: str
