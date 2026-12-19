@@ -4,7 +4,8 @@ Trois configurations répondent à chaque conversation de test, avec l'invite de
 l'entraînement : Qwen2.5-VL-3B de base, le même avec nos adaptateurs LoRA, et
 Qwen2.5-VL-7B de base, tous en 4 bits, en génération gloutonne.
 
-Mesures, par configuration (une sortie invalide compte comme un échec partout) :
+Mesures, par configuration (une sortie invalide compte comme un échec, sauf pour le
+refus à tort, mesuré sur les seules sorties valides) :
 - JSON valide : toute la sortie est un objet conforme à ReponseDocumentaire, le schéma de
   l'API ; un bloc ```json autour est toléré, une phrase autour ne l'est pas ;
 - citation correcte : question avec réponse dont le fichier et la page attendus sont
@@ -12,7 +13,7 @@ Mesures, par configuration (une sortie invalide compte comme un échec partout) 
 - langue respectée : le champ reponse est dans la langue de la question ;
 - clarification correcte : question sans réponse dans les extraits, sans source citée
   et avec une clarification ;
-- refus à tort : question avec réponse, mais aucune source citée.
+- refus à tort : question avec réponse, sortie valide, mais aucune source citée.
 
 Lancement : uv run python -m maintidoc.training.evaluate_qwen_vl --help
 """
@@ -104,7 +105,7 @@ def noter(texte: str, reference: dict) -> dict:
         "citations_justes": None if introuvable else len(citees & attendues),
         "langue_respectee": analyse is not None
         and langue_du_texte(analyse.reponse) == reference["langue"],
-        "refus_a_tort": None if introuvable else sans_source,
+        "refus_a_tort": None if introuvable or analyse is None else sans_source,
         "clarification_correcte": (
             sans_source and bool((analyse.clarification or "").strip())
         )
@@ -329,8 +330,9 @@ def _rapport(resultat: dict, agregat: dict) -> str:
         "(détection par mots-outils).\n"
         "- **Clarification correcte** : aucune source et une clarification, sur les "
         "questions sans réponse. **Refus à tort** : aucune source citée alors que la "
-        "réponse est dans les extraits.\n"
-        "- Une sortie invalide compte comme un échec pour toutes les mesures.\n\n"
+        "réponse est dans les extraits, sur les sorties valides (— s'il n'y en a "
+        "aucune).\n"
+        "- Une sortie invalide compte comme un échec pour les autres mesures.\n\n"
         f"Modèles : {modeles}. Empreinte du test : `{resultat['empreinte_test'][:12]}`.\n"
     )
 

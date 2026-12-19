@@ -52,6 +52,9 @@ def test_noter_une_question_avec_reponse():
     invalide = ev.noter("Le réservoir est à droite.", AVEC)
     assert invalide["json_valide"] is False and invalide["citation_correcte"] is False
     assert invalide["langue_respectee"] is False
+    # Le refus à tort ne se mesure que sur une sortie lisible : un JSON invalide
+    # n'est pas un refus, et ne doit pas non plus compter comme une bonne réponse.
+    assert invalide["refus_a_tort"] is None
 
 
 def test_noter_une_question_introuvable():
