@@ -224,7 +224,7 @@ maintidoc/
 │   ├── embeddings/       text_encoder (BGE-M3), image_encoder (CLIP)
 │   ├── retrieval/        vector_store, retriever, rag, figures, fusion, reranker
 │   ├── models/           vlm (génération et description d'images)
-│   ├── training/         dataset, negatifs, verification, exports, cli, train*, evaluate*
+│   ├── training/         dataset, negatifs, verification, exports, train, perte, evaluate, cli
 │   ├── agents/           state, nodes, graph, garantie
 │   ├── mcp/              server, tools, client
 │   ├── api/              main (FastAPI), client (HTTP), schemas
@@ -254,6 +254,7 @@ maintidoc/
 | `retrieval/figures.py` | Figures et aperçus de pages cités dans une réponse |
 | `retrieval/fusion.py`, `retrieval/reranker.py` | Fusion RRF et scores du reranker de base `bge-reranker-v2-m3` |
 | `training/` | Jeu d'adaptation du reranker : génération, négatifs, vérification, exports et commande `maintidoc-dataset` |
+| `training/train.py`, `training/evaluate.py` | Fine-tuning versionné du reranker et comparaison nDCG@5/MRR@10 (commande `maintidoc-reranker`) |
 | `mcp/server.py`, `mcp/tools.py` | Serveur MCP et outils documentaires |
 | `mcp/client.py` | Client MCP, indexation à distance et messages d'erreur |
 | `api/main.py` | API FastAPI : `/health`, `/questions`, `/documents`, `/photos`, `/index` |
@@ -363,6 +364,16 @@ uv run maintidoc-dataset exporter                                         # expo
 
 `generer` lit l'index actif dans Qdrant et interroge Ollama. Le reranker de base `BAAI/bge-reranker-v2-m3` est téléchargé depuis Hugging Face au premier calcul de négatifs. `data/datasets/reranker/exemples.jsonl` est la source de vérité ; il est enregistré après chaque élément. `--elements` (200 par défaut) est le nombre d'éléments visé pour la famille et les sources : relancer la même commande après une interruption complète le lot, puis calcule les négatifs manquants. Une seule commande à la fois modifie le jeu (fichier `exemples.verrou`) ; `exporter` peut tourner pendant les autres. Les candidats écartés comme faux négatifs sont journalisés dans `ecartes.jsonl`. Seuls les exemples validés sont exportés. Rien de `data/datasets/` n'est versionné.
 
+### Fine-tuning et évaluation du reranker
+
+```powershell
+uv run maintidoc-reranker entrainer                          # exemples validés seulement
+uv run maintidoc-reranker evaluer --version reranker-001     # nDCG@5 et MRR@10 sur la partie test
+uv run maintidoc-reranker entrainer --essai-technique        # essai de la chaîne sur les exemples non vérifiés
+```
+
+`entrainer` adapte `bge-reranker-v2-m3` sur la partie train (une question, son positif et 7 négatifs ; softmax sur le groupe) : AdamW 8 bits, bf16, points de contrôle d'activation et table du vocabulaire gelée pour tenir dans 8 Go de GPU, 2 epochs à 2e-5, meilleur point choisi sur la partie val. Chaque version est enregistrée dans `data/modeles/reranker/<version>/` avec `entrainement.json` (réglages, empreinte SHA-256 des exemples, commit, scores de validation). MLflow est utilisé s'il est installé. `evaluer` reclasse, pour chaque question de test, les 20 premiers candidats de la recherche BM25 + BGE-M3 fusionnée par RRF, et compare sans reranker, reranker de base et reranker adapté (nDCG@5, MRR@10, recall@20 de la recherche, par langue et par famille) dans `evaluation.md` et `evaluation.json`. Une version `essai-technique-NNN` inclut des exemples non vérifiés : ses chiffres ne servent pas au rapport. `data/modeles/` n'est pas versionné.
+
 ## Vérification et dépannage
 
 ```powershell
@@ -412,7 +423,7 @@ Les étapes ci-dessous reprennent la feuille de route pédagogique. Les tests te
 | Étape | Réalisé | À compléter |
 | --- | --- | --- |
 | 1 — RAG documentaire | Extraction, découpage, métadonnées, BGE-M3, Qdrant, LangChain, API FastAPI et Streamlit | Corpus autorisé de 30 à 50 documents sur deux familles, permissions documentaires, OCR si nécessaire et validation du corpus |
-| 2 — Multimodalité et fine-tuning | Figures décrites par VLM, tableaux, schémas et recherche par photo CLIP ; outils du jeu d'adaptation (génération bilingue, quasi-doublons, négatifs filtrés, vérification, exports reranker et LLaMA-Factory) et schéma de réponse avec incertitude et clarification | Recherche texte-image multilingue, vérification de 800 à 1 500 exemples, adaptation et branchement du reranker, comparaison nDCG@5/MRR@10, remplissage de l'incertitude et de la clarification par l'agent |
+| 2 — Multimodalité et fine-tuning | Figures décrites par VLM, tableaux, schémas et recherche par photo CLIP ; outils du jeu d'adaptation (génération bilingue, quasi-doublons, négatifs filtrés, vérification, exports reranker et LLaMA-Factory) et schéma de réponse avec incertitude et clarification | Recherche texte-image multilingue, vérification de 800 à 1 500 exemples, adaptation et comparaison nDCG@5/MRR@10 sur ces exemples vérifiés (la chaîne `maintidoc-reranker` est prête), branchement du reranker dans le RAG, remplissage de l'incertitude et de la clarification par l'agent |
 | 3 — Agentique et MCP | Routage LangGraph, client/serveur MCP documentaire et agent garantie | Historique de maintenance, tickets ouverts, brouillons, création après approbation liée au contenu et à l'utilisateur, autorisations et idempotence |
 | 4 — Intégration et déploiement | Client Streamlit, dépendances verrouillées, Compose pour Qdrant et tests applicatifs | Bot Telegram/Discord, identités, PostgreSQL/MinIO, MLflow, monitoring, conteneurisation complète, tests d'injection/accès/approbation, environ 150 scénarios, mesures et démonstration finale |
 

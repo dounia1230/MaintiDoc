@@ -25,10 +25,11 @@ dependencies = [
     "uvicorn>=0.54.0",
     "python-multipart>=0.0.34",
     "httpx>=0.28.1",
-    "sentence-transformers>=6.3.0",
+    "sentence-transformers[train]>=6.3.0",
     "numpy>=2.4.6",
     "torch>=2.15.0",
     "torchvision>=0.29.1",
+    "bitsandbytes>=0.51 ; sys_platform != 'darwin'",
 ]
 
 [project.scripts]
@@ -36,6 +37,7 @@ maintidoc-index = "maintidoc.ingestion.pipeline:cli"
 maintidoc-mcp = "maintidoc.mcp.server:main"
 maintidoc-api = "maintidoc.api.main:main"
 maintidoc-dataset = "maintidoc.training.cli:main"
+maintidoc-reranker = "maintidoc.training.cli:main_reranker"
 
 # PyTorch avec CUDA 13.2 sous Windows et Linux (GPU NVIDIA, pilote récent) ;
 # les mêmes roues tournent aussi sur CPU. macOS garde les roues de PyPI.

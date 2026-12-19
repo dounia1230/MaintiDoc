@@ -9,7 +9,7 @@ from qdrant_client.http.exceptions import ResponseHandlingException
 
 from maintidoc import config
 from maintidoc.retrieval.vector_store import base_documentaire, etat_index
-from maintidoc.training import exports, verification
+from maintidoc.training import evaluate, exports, train, verification
 from maintidoc.training.dataset import (
     chemin_ecartes,
     chemin_exemples,
@@ -157,6 +157,62 @@ def main(argv: list[str] | None = None) -> None:
         ) from erreur
     except KeyboardInterrupt:
         raise SystemExit(f"Interrompu{REPRISE}") from None
+    except (ValueError, RuntimeError) as erreur:
+        raise SystemExit(str(erreur)) from erreur
+
+
+def _analyseur_reranker() -> argparse.ArgumentParser:
+    analyseur = argparse.ArgumentParser(
+        prog="maintidoc-reranker",
+        description="Fine-tuning du reranker et comparaison des trois configurations.",
+    )
+    commandes = analyseur.add_subparsers(dest="commande", required=True)
+    entrainer = commandes.add_parser("entrainer", help="entraîne une nouvelle version")
+    entrainer.add_argument(
+        "--essai-technique",
+        action="store_true",
+        help="inclut les exemples non vérifiés ; version « essai-technique-NNN »",
+    )
+    entrainer.add_argument("--epochs", type=int, default=2)
+    entrainer.add_argument(
+        "--taux", type=float, default=2e-5, help="taux d'apprentissage"
+    )
+    evaluer = commandes.add_parser(
+        "evaluer", help="nDCG@5 et MRR@10 sur la partie test"
+    )
+    evaluer.add_argument(
+        "--version", required=True, help="par exemple essai-technique-001"
+    )
+    return analyseur
+
+
+def _executer_reranker(arguments) -> None:
+    if arguments.commande == "entrainer":
+        reglages = train.Reglages(epochs=arguments.epochs, taux=arguments.taux)
+        sortie = train.entrainer(
+            lire_exemples(chemin_exemples()), reglages, arguments.essai_technique
+        )
+        print(f"Modèle enregistré : {sortie}")
+    else:
+        sortie = train.dossier_versions() / arguments.version
+        if not (sortie / "entrainement.json").is_file():
+            raise ValueError(f"Version introuvable : {sortie}")
+        _, elements, _, groupes = _lire_index()
+        corpus = preparer_corpus(elements, groupes)
+        sortie = evaluate.evaluer_version(
+            arguments.version, corpus, base_documentaire()
+        )
+        print((sortie / "evaluation.md").read_text(encoding="utf-8"))
+
+
+def main_reranker(argv: list[str] | None = None) -> None:
+    arguments = _analyseur_reranker().parse_args(argv)
+    try:
+        _executer_reranker(arguments)
+    except SERVICE_INJOIGNABLE as erreur:
+        raise SystemExit(f"Ollama ou Qdrant injoignable : {erreur}") from erreur
+    except KeyboardInterrupt:
+        raise SystemExit("Interrompu.") from None
     except (ValueError, RuntimeError) as erreur:
         raise SystemExit(str(erreur)) from erreur
 

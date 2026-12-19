@@ -114,3 +114,37 @@ def test_cli_libere_le_verrou_meme_apres_une_erreur(commande):
         cli.main(["negatifs"])
     assert not cli.chemin_verrou().exists()
     cli.main(["exporter"])
+
+
+def test_cli_reranker_entrainer_un_essai_technique(commande, monkeypatch):
+    from maintidoc.training import train
+
+    exemples = [
+        {
+            "id": f"e{i}",
+            "split": split,
+            "statut": "a_verifier",
+            "question": f"Q{i} ?",
+            "positif": {"texte": "P"},
+            "negatifs": [{"texte": f"N{j}", "rang": 4 + j} for j in range(7)],
+        }
+        for i, split in enumerate(["train", "train", "val", "test"])
+    ]
+    dataset.ecrire_exemples(dataset.chemin_exemples(), exemples)
+
+    def faux_lancement(colonnes, validation, args, reglages, sortie):
+        assert reglages.epochs == 1 and reglages.taux == 1e-5
+        return {"meilleur_score": 0.5}
+
+    monkeypatch.setattr(train, "_lancer", faux_lancement)
+    cli.main_reranker(
+        ["entrainer", "--essai-technique", "--epochs", "1", "--taux", "1e-5"]
+    )
+    assert (
+        train.dossier_versions() / "essai-technique-001" / "entrainement.json"
+    ).exists()
+
+
+def test_cli_reranker_evaluer_version_inconnue(commande):
+    with pytest.raises(SystemExit, match="Version introuvable"):
+        cli.main_reranker(["evaluer", "--version", "essai-technique-009"])
