@@ -7,6 +7,9 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
+# Avec le paquet kernels (tiré par transformers), transformers télécharge du code
+# compilé depuis le Hub : aucun code distant non vérifié ne doit s'exécuter ici.
+os.environ.setdefault("USE_HUB_KERNELS", "NO")
 DATA = ROOT / "data"
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.5:4b")
@@ -29,6 +32,7 @@ DOSSIERS = {
     "figures": "processed/figures",
     "descriptions": "processed/descriptions",
     "datasets": "datasets",
+    "modeles": "modeles",
 }
 
 

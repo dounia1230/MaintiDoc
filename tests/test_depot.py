@@ -25,6 +25,7 @@ RACINE = Path(__file__).resolve().parents[1]
         # Jeu d'adaptation : il contient des extraits des manuels.
         "data/datasets/reranker/exemples.jsonl",
         "data/datasets/llamafactory/images/cle.png",
+        "data/modeles/reranker/essai-technique-001/modele/model.safetensors",
     ],
 )
 def test_donnees_locales_ignorees_par_git(chemin):
