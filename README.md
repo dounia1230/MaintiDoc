@@ -280,7 +280,7 @@ ollama pull qwen3.5:4b
 
 Si `.env` existe, le conserver et ajouter les variables manquantes depuis `.env.example`. Qdrant stocke ses données dans un volume Docker persistant ; aucune base PostgreSQL n'est nécessaire. Docker Compose démarre uniquement Qdrant. Ollama, MCP et Streamlit s'exécutent sur la machine hôte.
 
-Le modèle CLIP télécharge ses poids au premier usage si absents. Le VLM et BGE-M3 tournent via Ollama ; démarrer `ollama serve` si Ollama n'est pas déjà actif.
+Sous Windows et Linux, `uv sync` installe PyTorch avec CUDA 13.2 (index `pytorch-cu132`) : un GPU NVIDIA avec un pilote récent accélère le reranker `bge-reranker-v2-m3`, qui revient sur le CPU sans GPU. Aucune installation séparée du CUDA Toolkit n'est nécessaire. Le modèle CLIP télécharge ses poids au premier usage si absents. Le VLM et BGE-M3 tournent via Ollama ; démarrer `ollama serve` si Ollama n'est pas déjà actif.
 
 | Variable | Valeur par défaut / usage |
 | --- | --- |

@@ -27,6 +27,8 @@ dependencies = [
     "httpx>=0.28.1",
     "sentence-transformers>=6.3.0",
     "numpy>=2.4.6",
+    "torch>=2.15.0",
+    "torchvision>=0.29.1",
 ]
 
 [project.scripts]
@@ -34,6 +36,17 @@ maintidoc-index = "maintidoc.ingestion.pipeline:cli"
 maintidoc-mcp = "maintidoc.mcp.server:main"
 maintidoc-api = "maintidoc.api.main:main"
 maintidoc-dataset = "maintidoc.training.cli:main"
+
+# PyTorch avec CUDA 13.2 sous Windows et Linux (GPU NVIDIA, pilote récent) ;
+# les mêmes roues tournent aussi sur CPU. macOS garde les roues de PyPI.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu132", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cu132", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
 
 [build-system]
 requires = ["hatchling"]

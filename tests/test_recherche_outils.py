@@ -51,3 +51,20 @@ def test_noter_renvoie_des_probabilites_dans_l_ordre(monkeypatch):
 def test_noter_sans_texte_ne_charge_pas_le_modele(monkeypatch):
     monkeypatch.setattr(reranker, "modele_reranker", lambda: pytest.fail("chargé"))
     assert reranker.noter("q", []) == []
+
+
+@pytest.mark.parametrize("cuda, attendu", [(True, "cuda"), (False, "cpu")])
+def test_reranker_sur_gpu_quand_il_est_disponible(monkeypatch, cuda, attendu):
+    import sentence_transformers
+    import torch
+
+    recu = {}
+
+    def faux_cross_encoder(nom, **options):
+        recu.update(options, nom=nom)
+        return "modèle"
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
+    monkeypatch.setattr(sentence_transformers, "CrossEncoder", faux_cross_encoder)
+    assert reranker.modele_reranker.__wrapped__() == "modèle"
+    assert recu["device"] == attendu and recu["max_length"] == 512

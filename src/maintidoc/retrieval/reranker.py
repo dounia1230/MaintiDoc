@@ -8,10 +8,13 @@ from maintidoc.config import RERANKER_MODEL
 
 @cache
 def modele_reranker():
-    # Import lourd, chargé seulement quand un reranking est demandé.
+    # Imports lourds, chargés seulement quand un reranking est demandé.
+    import torch
     from sentence_transformers import CrossEncoder
 
-    return CrossEncoder(RERANKER_MODEL, max_length=512, device="cpu")
+    # Le GPU NVIDIA est utilisé s'il est présent ; sinon, le CPU suffit (plus lent).
+    peripherique = "cuda" if torch.cuda.is_available() else "cpu"
+    return CrossEncoder(RERANKER_MODEL, max_length=512, device=peripherique)
 
 
 def noter(question: str, textes: list[str]) -> list[float]:
