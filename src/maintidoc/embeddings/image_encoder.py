@@ -12,7 +12,10 @@ def modele_clip():
     import open_clip
 
     modele, _, preparation = open_clip.create_model_and_transforms(
-        CLIP_MODEL, pretrained=CLIP_CHECKPOINT, device="cpu"
+        CLIP_MODEL,
+        pretrained=CLIP_CHECKPOINT,
+        device="cpu",
+        force_quick_gelu=CLIP_CHECKPOINT.lower() == "openai",
     )
     modele.eval()
     return modele, preparation
