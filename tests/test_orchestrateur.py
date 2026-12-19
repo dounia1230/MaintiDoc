@@ -57,3 +57,28 @@ def test_un_seul_specialiste_puis_retour(monkeypatch, categorie):
     assert ("photo_reference : photo_test" in appels[1]) == (
         categorie == "documentation"
     )
+
+
+def test_interroger_suit_les_etapes_et_exige_une_reponse(monkeypatch):
+    class GrapheSimule:
+        def __init__(self, reponse):
+            self.reponse = reponse
+
+        async def astream(self, etat, stream_mode):
+            assert stream_mode == "updates"
+            assert etat == {"question": "Q", "photo_reference": "photo"}
+            yield {"orchestrateur": {"destination": "documentation"}}
+            yield {"agent_documentaire": {"reponse": self.reponse}}
+            yield {"orchestrateur": {"destination": "fin"}}
+
+    monkeypatch.setattr(graph, "construire_graphe", lambda: GrapheSimule("R"))
+    suivis = []
+    assert asyncio.run(graph.interroger("Q", "photo", suivi=suivis.append)) == {
+        "reponse": "R",
+        "parcours": ["Orchestrateur", "Agent documentaire", "Orchestrateur", "END"],
+    }
+    assert suivis == ["Orchestrateur", "Agent documentaire", "Orchestrateur"]
+
+    monkeypatch.setattr(graph, "construire_graphe", lambda: GrapheSimule(""))
+    with pytest.raises(RuntimeError, match="sans réponse"):
+        asyncio.run(graph.interroger("Q", "photo"))

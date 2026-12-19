@@ -7,10 +7,25 @@ from PIL import Image
 
 from maintidoc import config
 
+PIED_SOURCES = "\n\nSources consultées :\n"
+LIGNE_SOURCE = r"^- (.+), page (\d+)(?:, figure : (.+))?$"
+
+
+def sources_reponse(reponse: str) -> list[dict]:
+    """Sources listées dans le pied ajouté par MCP, sans doublon et dans l'ordre."""
+    _, separateur, references = reponse.rpartition(PIED_SOURCES)
+    if not separateur:
+        return []
+    lignes = dict.fromkeys(re.findall(LIGNE_SOURCE, references, flags=re.MULTILINE))
+    return [
+        {"source": source, "page": int(page), "figure": figure.strip() or None}
+        for source, page, figure in lignes
+    ]
+
 
 def figures_reponse(reponse):
     # Ce pied de réponse est ajouté par MCP, après la génération du texte.
-    texte, separateur, references = reponse.rpartition("\n\nSources consultées :\n")
+    texte, separateur, references = reponse.rpartition(PIED_SOURCES)
     if not separateur:
         return []
     pages = list(

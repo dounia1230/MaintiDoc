@@ -14,7 +14,7 @@ from PIL import Image
 from maintidoc import config
 from maintidoc.ingestion import uploads
 from maintidoc.mcp import client
-from maintidoc.retrieval.figures import figures_reponse
+from maintidoc.retrieval.figures import figures_reponse, sources_reponse
 
 
 def image_png(taille=(160, 120)):
@@ -328,3 +328,15 @@ def test_deux_clients_mcp_attendent_une_seule_indexation(monkeypatch):
             await asyncio.wait_for(tache, timeout=5)
 
     asyncio.run(executer())
+
+
+def test_sources_reponse_lit_le_pied_sans_doublon():
+    texte = (
+        "R.\n\nSources consultées :\n- a.pdf, page 4\n- a.pdf, page 4\n"
+        "- a.pdf, page 5, figure : processed/figures/x.png"
+    )
+    assert sources_reponse(texte) == [
+        {"source": "a.pdf", "page": 4, "figure": None},
+        {"source": "a.pdf", "page": 5, "figure": "processed/figures/x.png"},
+    ]
+    assert sources_reponse("Aucune source") == []
