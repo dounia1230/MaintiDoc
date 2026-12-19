@@ -4,6 +4,7 @@ from langchain.agents import create_agent
 from langchain.tools import tool
 
 from maintidoc.agents.garantie import consulter_garantie
+from maintidoc.agents.maintenance import equipements_cites
 from maintidoc.agents.state import Etat, Routage
 from maintidoc.mcp import client
 from maintidoc.models.vlm import modele
@@ -57,13 +58,19 @@ def creer_orchestrateur():
         # Au retour de l'agent, la réponse est déjà prête : on termine.
         if etat.get("reponse"):
             return {"destination": "fin"}
+        # Un identifiant du parc désigne une demande de maintenance, sans modèle.
+        if equipements_cites(etat["question"]):
+            return {"destination": "maintenance"}
         decision = await routeur.ainvoke(
             [
                 (
                     "system",
                     "Classe la demande du SAV dans une seule catégorie. "
                     "garantie : couverture, durée ou validité de garantie à partir d'un numéro de série. "
-                    "documentation : panne, voyant, pictogramme, fonctionnement ou manuel. "
+                    "documentation : panne, voyant, pictogramme, fonctionnement ou manuel : "
+                    "comment réparer ou utiliser un appareil. "
+                    "maintenance : historique des interventions, tickets ouverts, ou "
+                    "enregistrer une panne pour un équipement du parc. "
                     "La présence d'un numéro de série ne suffit pas à choisir garantie.",
                 ),
                 ("human", etat["question"]),

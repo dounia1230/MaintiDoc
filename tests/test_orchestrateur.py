@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import InMemorySaver
 
 from maintidoc.agents import graph, nodes
 
@@ -64,21 +65,33 @@ def test_interroger_suit_les_etapes_et_exige_une_reponse(monkeypatch):
         def __init__(self, reponse):
             self.reponse = reponse
 
-        async def astream(self, etat, stream_mode):
+        async def astream(self, etat, configuration, stream_mode):
             assert stream_mode == "updates"
             assert etat == {"question": "Q", "photo_reference": "photo"}
+            assert configuration["configurable"]["thread_id"]
             yield {"orchestrateur": {"destination": "documentation"}}
             yield {"agent_documentaire": {"reponse": self.reponse}}
             yield {"orchestrateur": {"destination": "fin"}}
 
-    monkeypatch.setattr(graph, "construire_graphe", lambda: GrapheSimule("R"))
+        async def aget_state(self, configuration):
+            return SimpleNamespace(values={"reponse": self.reponse}, interrupts=())
+
+    monkeypatch.setattr(graph, "MEMOIRE", InMemorySaver())
+    monkeypatch.setattr(
+        graph, "construire_graphe", lambda memoire=None: GrapheSimule("R")
+    )
     suivis = []
-    assert asyncio.run(graph.interroger("Q", "photo", suivi=suivis.append)) == {
+    resultat = asyncio.run(graph.interroger("Q", "photo", suivi=suivis.append))
+    assert {cle: resultat[cle] for cle in ("reponse", "parcours", "statut")} == {
         "reponse": "R",
         "parcours": ["Orchestrateur", "Agent documentaire", "Orchestrateur", "END"],
+        "statut": "terminee",
     }
+    assert resultat["brouillon"] is None and resultat["conversation_id"]
     assert suivis == ["Orchestrateur", "Agent documentaire", "Orchestrateur"]
 
-    monkeypatch.setattr(graph, "construire_graphe", lambda: GrapheSimule(""))
+    monkeypatch.setattr(
+        graph, "construire_graphe", lambda memoire=None: GrapheSimule("")
+    )
     with pytest.raises(RuntimeError, match="sans réponse"):
         asyncio.run(graph.interroger("Q", "photo"))
