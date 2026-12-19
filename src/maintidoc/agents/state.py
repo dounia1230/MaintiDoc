@@ -10,7 +10,17 @@ class Etat(TypedDict, total=False):
     photo_reference: str
     destination: str
     reponse: str
+    # Branche maintenance. L'utilisateur est posé par l'API, jamais par le modèle.
+    utilisateur: dict
+    equipement: str
+    donnees_maintenance: dict
+    brouillon: dict
+    decision: str
+    jeton: str | None
+    ticket: dict
+    clarification: str
+    erreur: str | None
 
 
 class Routage(BaseModel):
-    categorie: Literal["documentation", "garantie"]
+    categorie: Literal["documentation", "garantie", "maintenance"]
