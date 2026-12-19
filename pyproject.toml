@@ -33,6 +33,7 @@ dependencies = [
 maintidoc-index = "maintidoc.ingestion.pipeline:cli"
 maintidoc-mcp = "maintidoc.mcp.server:main"
 maintidoc-api = "maintidoc.api.main:main"
+maintidoc-dataset = "maintidoc.training.cli:main"
 
 [build-system]
 requires = ["hatchling"]

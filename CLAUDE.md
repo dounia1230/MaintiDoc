@@ -11,6 +11,7 @@ ollama pull bge-m3; ollama pull qwen3.5:4b      # modèles locaux attendus par .
 uv run maintidoc-mcp                            # serveur MCP documentaire (127.0.0.1:24001)
 uv run maintidoc-api                            # API FastAPI (127.0.0.1:8010, /docs, /health)
 uv run maintidoc-index                          # indexation en ligne de commande
+uv run maintidoc-dataset generer --famille imprimante --source "epson*"   # jeu d'adaptation du reranker
 uv run streamlit run clients/streamlit_app.py   # interface sur http://127.0.0.1:8503
 uv run python clients/cli.py "question" --photo reference
 uv run pytest -q                                # tests courants, sans Ollama ni serveur Qdrant
@@ -24,8 +25,9 @@ Tests optionnels : `RUN_QDRANT_TESTS=1` (serveur Qdrant HTTP) et `RUN_MODEL_TEST
 - Clients : Streamlit (et plus tard le bot) appellent uniquement l'API via `api.client`. `api.main` expose `/health`, `/questions`, `/documents`, `/photos` et `/index`, et chaque route dépend de `security.identite.utilisateur_courant` (anonyme pour l'instant). Les erreurs reviennent dans `detail`, puis `ErreurAPI.message`.
 - Question : `api.main` ou `clients/cli.py` → `agents.graph.interroger()` → nœud orchestrateur (routage Pydantic). Il envoie soit vers `agent_documentaire`, qui passe par `mcp.client` → serveur MCP → `mcp.tools.rag_multimodal` → `retrieval.rag`, soit vers `agent_garantie` (registre JSON local). Le nœud revient ensuite à l'orchestrateur, puis le graphe se termine.
 - Indexation : `ingestion.pipeline.main()` → `pdf_parser.extraire_pdf` (avec `image_extractor` et `chunking`) → `models.vlm.decrire_image` → BGE-M3 et CLIP → `retrieval.vector_store`. Il y a deux collections Qdrant et un point qui publie la version active.
+- Jeu d'adaptation : `training.cli` → `dataset` (quasi-doublons, sélection, questions qwen3.5:4b) → `negatifs` (BM25 + BGE-M3, RRF, bge-reranker-v2-m3) → `verification` → `exports` (schéma `api.schemas.ReponseDocumentaire`). Source de vérité : `data/datasets/reranker/exemples.jsonl`.
 - `retrieval.retriever` combine BM25 français et similarité BGE-M3. `retrieval.figures` retrouve les figures citées dans le pied « Sources consultées » ajouté par MCP.
-- Modules réservés à une étape suivante, réduits à une docstring : `retrieval/fusion.py`, `retrieval/reranker.py`, `training/`, `database/` et `clients/telegram_bot.py`.
+- Modules réservés à une étape suivante, réduits à une docstring : `training/train.py`, `training/evaluate.py`, `database/` et `clients/telegram_bot.py`.
 - L'agent garantie vient du projet précédent et ne fait pas partie de la feuille de route. L'étape 3 doit ajouter l'historique de maintenance et les tickets via MCP.
 
 ## Conventions

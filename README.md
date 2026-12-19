@@ -188,7 +188,7 @@ Le superviseur doit consulter `get_equipment_history(equipment_id)` et `get_open
 
 Le pipeline découpe le texte en passages d'environ 256 mots, avec un recouvrement de 32 mots. Les métadonnées conservent le fichier, la page, le type de contenu et la version d'ingestion. Les tableaux sont conservés sous forme de lignes et colonnes, puis indexés en Markdown.
 
-Dans le prototype actuel, le VLM décrit les figures des manuels à partir de leurs pixels. Le texte, les tableaux et ces descriptions sont encodés avec **BGE-M3**, sans préfixes de requête. Cette version utilise ses embeddings denses ; la recherche lexicale BM25 est calculée séparément. Les figures reçoivent aussi des embeddings **CLIP**, dans un espace visuel distinct. La fusion RRF et le reranker du schéma cible ne sont pas encore implémentés.
+Dans le prototype actuel, le VLM décrit les figures des manuels à partir de leurs pixels. Le texte, les tableaux et ces descriptions sont encodés avec **BGE-M3**, sans préfixes de requête. Cette version utilise ses embeddings denses ; la recherche lexicale BM25 est calculée séparément. Les figures reçoivent aussi des embeddings **CLIP**, dans un espace visuel distinct. La fusion RRF et le reranker de base servent pour l'instant à construire le jeu d'adaptation ; ils ne sont pas encore branchés dans la recherche du RAG.
 
 Lors d'une question, la recherche combine BM25 français et similarité BGE-M3. Dans Streamlit, les questions sont textuelles et la réponse affiche les références et jusqu'à deux figures ou aperçus de pages des manuels. Depuis le terminal ou MCP, une photo facultative permet de retrouver des figures visuellement proches avec CLIP. La génération s'appuie sur les passages et descriptions retrouvés.
 
@@ -222,12 +222,12 @@ maintidoc/
 │   ├── config.py         modèles, adresses des services et dossiers de données
 │   ├── ingestion/        pdf_parser, image_extractor, chunking, pipeline, uploads
 │   ├── embeddings/       text_encoder (BGE-M3), image_encoder (CLIP)
-│   ├── retrieval/        vector_store, retriever, rag, figures, fusion*, reranker*
+│   ├── retrieval/        vector_store, retriever, rag, figures, fusion, reranker
 │   ├── models/           vlm (génération et description d'images)
-│   ├── training/         dataset*, train*, evaluate*
+│   ├── training/         dataset, negatifs, verification, exports, cli, train*, evaluate*
 │   ├── agents/           state, nodes, graph, garantie
 │   ├── mcp/              server, tools, client
-│   ├── api/              main (FastAPI), client (HTTP)
+│   ├── api/              main (FastAPI), client (HTTP), schemas
 │   ├── security/         identite (appelant anonyme)
 │   └── database/*
 ├── clients/              streamlit_app, cli, telegram_bot*
@@ -252,10 +252,13 @@ maintidoc/
 | `retrieval/retriever.py` | Recherche BM25/vectorielle et sélection des figures |
 | `retrieval/rag.py` | Recherche documentaire et génération de réponses sourcées |
 | `retrieval/figures.py` | Figures et aperçus de pages cités dans une réponse |
+| `retrieval/fusion.py`, `retrieval/reranker.py` | Fusion RRF et scores du reranker de base `bge-reranker-v2-m3` |
+| `training/` | Jeu d'adaptation du reranker : génération, négatifs, vérification, exports et commande `maintidoc-dataset` |
 | `mcp/server.py`, `mcp/tools.py` | Serveur MCP et outils documentaires |
 | `mcp/client.py` | Client MCP, indexation à distance et messages d'erreur |
 | `api/main.py` | API FastAPI : `/health`, `/questions`, `/documents`, `/photos`, `/index` |
 | `api/client.py` | Client HTTP de l'API, utilisé par Streamlit et les futurs bots |
+| `api/schemas.py` | Schéma de réponse partagé par l'API et l'export LLaMA-Factory |
 | `security/identite.py` | Identité de l'appelant, anonyme en attendant les comptes |
 | `agents/` | État, nœuds, graphe LangGraph et registre de garanties fictif |
 | `clients/streamlit_app.py`, `clients/cli.py` | Interface Streamlit et client terminal |
@@ -349,6 +352,17 @@ uv run python -m maintidoc.agents.garantie PX200-0042
 
 `--photo` désigne un fichier dans `data/images/`, avec ou sans extension. L'ingestion et les questions documentaires nécessitent Qdrant et Ollama. Ne pas exécuter plusieurs ingestions ou plusieurs serveurs MCP simultanément sur le même préfixe Qdrant.
 
+### Jeu d'adaptation du reranker
+
+```powershell
+uv run maintidoc-dataset generer --famille imprimante --source "epson*"   # questions 2 fr + 1 en, puis négatifs
+uv run maintidoc-dataset verifier --par "Votre nom"                       # vérification humaine, reprise possible
+uv run maintidoc-dataset negatifs                                         # après des corrections de questions
+uv run maintidoc-dataset exporter                                         # exports reranker et LLaMA-Factory
+```
+
+`generer` lit l'index actif dans Qdrant et interroge Ollama. Le reranker de base `BAAI/bge-reranker-v2-m3` est téléchargé depuis Hugging Face au premier calcul de négatifs. `data/datasets/reranker/exemples.jsonl` est la source de vérité ; il est enregistré après chaque élément, et relancer une commande interrompue la reprend. Les candidats écartés comme faux négatifs sont journalisés dans `ecartes.jsonl`. Seuls les exemples validés sont exportés. Rien de `data/datasets/` n'est versionné.
+
 ## Vérification et dépannage
 
 ```powershell
@@ -398,7 +412,7 @@ Les étapes ci-dessous reprennent la feuille de route pédagogique. Les tests te
 | Étape | Réalisé | À compléter |
 | --- | --- | --- |
 | 1 — RAG documentaire | Extraction, découpage, métadonnées, BGE-M3, Qdrant, LangChain, API FastAPI et Streamlit | Corpus autorisé de 30 à 50 documents sur deux familles, permissions documentaires, OCR si nécessaire et validation du corpus |
-| 2 — Multimodalité et fine-tuning | Figures décrites par VLM, tableaux, schémas et recherche par photo CLIP | Recherche texte-image multilingue, reranker et adaptation sur 800 à 1 500 exemples vérifiés, comparaison nDCG@5/MRR@10 et réponses Pydantic avec incertitudes/clarifications |
+| 2 — Multimodalité et fine-tuning | Figures décrites par VLM, tableaux, schémas et recherche par photo CLIP ; outils du jeu d'adaptation (génération bilingue, quasi-doublons, négatifs filtrés, vérification, exports reranker et LLaMA-Factory) et schéma de réponse avec incertitude et clarification | Recherche texte-image multilingue, vérification de 800 à 1 500 exemples, adaptation et branchement du reranker, comparaison nDCG@5/MRR@10, remplissage de l'incertitude et de la clarification par l'agent |
 | 3 — Agentique et MCP | Routage LangGraph, client/serveur MCP documentaire et agent garantie | Historique de maintenance, tickets ouverts, brouillons, création après approbation liée au contenu et à l'utilisateur, autorisations et idempotence |
 | 4 — Intégration et déploiement | Client Streamlit, dépendances verrouillées, Compose pour Qdrant et tests applicatifs | Bot Telegram/Discord, identités, PostgreSQL/MinIO, MLflow, monitoring, conteneurisation complète, tests d'injection/accès/approbation, environ 150 scénarios, mesures et démonstration finale |
 

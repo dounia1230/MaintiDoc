@@ -1,0 +1,75 @@
+"""Commande maintidoc-dataset : enchaînement, reprise et messages d'erreur."""
+
+import httpx
+import pytest
+
+from aides_dataset import (
+    BONNES,
+    FausseBase,
+    FauxEmbeddings,
+    element,
+    simuler_modele,
+    vecteurs_distincts,
+)
+from maintidoc import config
+from maintidoc.training import cli, dataset, negatifs
+
+
+@pytest.fixture
+def commande(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    elements = [element("Remplissez le réservoir noir " * 8, page=3)] + [
+        element(f"autre sujet {i} " * 20, page=20 + i) for i in range(8)
+    ]
+    base = FausseBase(elements[1:])
+    base.documents_et_vecteurs = lambda: list(
+        zip(elements, vecteurs_distincts(len(elements)))
+    )
+    monkeypatch.setattr(cli, "base_documentaire", lambda: base)
+    monkeypatch.setattr(cli, "etat_index", lambda: {"version": "v1"})
+    monkeypatch.setattr(negatifs, "embeddings", lambda: FauxEmbeddings())
+    monkeypatch.setattr(
+        negatifs, "noter", lambda q, t: [0.9] + [0.88] + [0.1] * (len(t) - 2)
+    )
+    return monkeypatch
+
+
+def test_cli_generer_enchaine_questions_negatifs_et_journal(commande):
+    simuler_modele(commande, [BONNES])
+    cli.main(
+        ["generer", "--famille", "imprimante", "--source", "epson*", "--elements", "1"]
+    )
+    exemples = dataset.lire_exemples(dataset.chemin_exemples())
+    assert len(exemples) == 3 and all(e["negatifs"] is not None for e in exemples)
+    ecartes = dataset.lire_exemples(dataset.chemin_ecartes())
+    assert ecartes and {e["raison"] for e in ecartes} == {"score"}
+
+
+def test_cli_sans_index_actif_message_clair(commande):
+    commande.setattr(cli, "etat_index", lambda: None)
+    with pytest.raises(SystemExit, match="maintidoc-index"):
+        cli.main(["generer", "--famille", "imprimante", "--source", "epson*"])
+
+
+def test_cli_ollama_injoignable_message_de_reprise(commande):
+    simuler_modele(commande, [httpx.ConnectError("refus")])
+    with pytest.raises(SystemExit, match="relancez la même commande"):
+        cli.main(
+            [
+                "generer",
+                "--famille",
+                "imprimante",
+                "--source",
+                "epson*",
+                "--elements",
+                "1",
+            ]
+        )
+
+
+def test_cli_exporter_refuse_si_negatifs_manquants(commande):
+    dataset.ecrire_exemples(
+        dataset.chemin_exemples(), [{"statut": "valide", "negatifs": None}]
+    )
+    with pytest.raises(SystemExit, match="maintidoc-dataset negatifs"):
+        cli.main(["exporter"])
