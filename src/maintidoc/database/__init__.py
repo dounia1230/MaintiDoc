@@ -1,4 +1,4 @@
-"""Données applicatives : utilisateurs, comptes de messagerie, tickets et approbations.
+"""Données applicatives : base SQLite du service de maintenance simulé (étape 3).
 
-À réaliser aux étapes 3 et 4 (livrables L3.5 et L4.2).
+Utilisateurs, comptes de messagerie et PostgreSQL viendront à l'étape 4 (L4.2).
 """

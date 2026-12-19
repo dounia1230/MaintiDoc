@@ -1,0 +1,35 @@
+{
+  "_avertissement": "Parc fictif de démonstration (étape 3) : aucun équipement réel.",
+  "equipements": [
+    {"id": "IMP-CASA-01", "famille": "imprimante", "modele": "Epson ET-2850", "numero_serie": "X5NC001234", "site": "CASA", "mise_en_service": "2024-03-12"},
+    {"id": "IMP-CASA-02", "famille": "imprimante", "modele": "Epson ET-2850", "numero_serie": "X5NC004821", "site": "CASA", "mise_en_service": "2024-09-02"},
+    {"id": "IMP-RABAT-01", "famille": "imprimante", "modele": "Epson ET-2850", "numero_serie": "X5NC007310", "site": "RABAT", "mise_en_service": "2025-01-20"},
+    {"id": "POM-CASA-01", "famille": "pompe", "modele": "KSB Etanorm", "numero_serie": "KSB-EN-55120", "site": "CASA", "mise_en_service": "2023-06-05"},
+    {"id": "POM-RABAT-01", "famille": "pompe", "modele": "Wilo Stratos", "numero_serie": "WS-30-8841", "site": "RABAT", "mise_en_service": "2022-11-14"}
+  ],
+  "interventions": [
+    {"equipement": "IMP-CASA-01", "date": "2025-02-10", "type": "preventive", "resume": "Nettoyage des rouleaux d'entraînement et vérification de l'alignement de la tête.", "intervenant": "tech.casa"},
+    {"equipement": "IMP-CASA-01", "date": "2025-06-18", "type": "corrective", "resume": "Bourrage papier dans le bac arrière : feuille déchirée retirée, guides latéraux réajustés.", "intervenant": "tech.casa"},
+    {"equipement": "IMP-CASA-01", "date": "2025-09-03", "type": "preventive", "resume": "Nettoyage de la tête d'impression ; vérification des buses correcte.", "intervenant": "tech.casa"},
+    {"equipement": "IMP-CASA-01", "date": "2026-01-22", "type": "corrective", "resume": "Lignes horizontales à l'impression : alignement de la tête effectué.", "intervenant": "tech.casa"},
+    {"equipement": "IMP-CASA-01", "date": "2026-05-14", "type": "corrective", "resume": "Bourrage papier récurrent avec du papier 80 g : rouleau de prise nettoyé.", "intervenant": "tech.casa"},
+    {"equipement": "IMP-CASA-01", "date": "2026-10-30", "type": "preventive", "resume": "Remplissage des réservoirs d'encre et test d'impression de contrôle.", "intervenant": "tech.casa"},
+    {"equipement": "IMP-CASA-02", "date": "2025-04-07", "type": "preventive", "resume": "Contrôle général et nettoyage des rouleaux.", "intervenant": "tech.casa"},
+    {"equipement": "IMP-CASA-02", "date": "2026-03-19", "type": "corrective", "resume": "Message d'erreur papier coincé alors que le chemin papier était libre : capteur nettoyé.", "intervenant": "tech.casa"},
+    {"equipement": "IMP-CASA-02", "date": "2026-11-25", "type": "corrective", "resume": "Bourrages répétés en impression recto verso : investigation en cours.", "intervenant": "tech.casa"},
+    {"equipement": "IMP-RABAT-01", "date": "2025-07-01", "type": "preventive", "resume": "Nettoyage de la tête d'impression et vérification des buses.", "intervenant": "tech.rabat"},
+    {"equipement": "IMP-RABAT-01", "date": "2026-02-12", "type": "corrective", "resume": "Impression pâle : réservoirs remplis, purge d'encre effectuée.", "intervenant": "tech.rabat"},
+    {"equipement": "IMP-RABAT-01", "date": "2026-09-08", "type": "preventive", "resume": "Contrôle de la connexion Wi-Fi et mise à jour du micrologiciel.", "intervenant": "tech.rabat"},
+    {"equipement": "POM-CASA-01", "date": "2024-12-02", "type": "preventive", "resume": "Contrôle de la garniture mécanique et des vibrations : valeurs normales.", "intervenant": "tech.casa"},
+    {"equipement": "POM-CASA-01", "date": "2025-08-21", "type": "corrective", "resume": "Fuite légère à la garniture mécanique : garniture remplacée.", "intervenant": "tech.casa"},
+    {"equipement": "POM-CASA-01", "date": "2026-07-09", "type": "preventive", "resume": "Contrôle de l'alignement de l'accouplement et graissage des paliers.", "intervenant": "tech.casa"},
+    {"equipement": "POM-RABAT-01", "date": "2025-03-27", "type": "preventive", "resume": "Vérification du mode de régulation et nettoyage du module électronique.", "intervenant": "tech.rabat"},
+    {"equipement": "POM-RABAT-01", "date": "2026-04-15", "type": "corrective", "resume": "Bruit de cavitation au démarrage : purge de l'installation effectuée.", "intervenant": "tech.rabat"},
+    {"equipement": "POM-RABAT-01", "date": "2026-10-02", "type": "corrective", "resume": "Code d'erreur affiché sur l'écran : redémarrage, défaut réapparu deux jours plus tard.", "intervenant": "tech.rabat"}
+  ],
+  "tickets": [
+    {"id": "T-0001", "equipement": "IMP-CASA-02", "titre": "Bourrage papier récurrent", "description": "Bourrages répétés en recto verso depuis fin novembre, malgré le nettoyage du capteur.", "statut": "ouvert", "cree_par": "tech.casa", "cree_le": "2026-11-25T10:15:00"},
+    {"id": "T-0002", "equipement": "IMP-CASA-01", "titre": "Lignes horizontales à l'impression", "description": "Lignes claires sur les impressions ; résolu par alignement de la tête.", "statut": "ferme", "cree_par": "tech.casa", "cree_le": "2026-01-21T14:02:00"},
+    {"id": "T-0003", "equipement": "POM-RABAT-01", "titre": "Code d'erreur récurrent", "description": "Le code d'erreur réapparaît après redémarrage ; diagnostic du module électronique à prévoir.", "statut": "ouvert", "cree_par": "tech.rabat", "cree_le": "2026-10-04T08:40:00"}
+  ]
+}

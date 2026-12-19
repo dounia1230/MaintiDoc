@@ -18,6 +18,8 @@ data/datasets/*
 data/modeles/
 # Comptes de démonstration : empreintes des clés d'accès.
 data/securite/
+# Base de travail du service de maintenance simulé (recréée depuis parc_demo.json).
+data/maintenance/*.sqlite
 # Dossiers d'avant la réorganisation, encore présents dans les anciens clones.
 data/manuels/
 data/photos/
