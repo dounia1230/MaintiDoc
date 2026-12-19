@@ -14,6 +14,9 @@ from maintidoc.security import comptes
 PREFIXE = "Bearer "
 
 
+RESERVE_TECHNICIENS = "Action réservée aux techniciens."
+
+
 @dataclass(frozen=True)
 class Utilisateur:
     identifiant: str
@@ -55,5 +58,5 @@ def technicien(
     utilisateur: Annotated[Utilisateur, Depends(utilisateur_courant)],
 ) -> Utilisateur:
     if utilisateur.role != "technicien":
-        raise HTTPException(status_code=403, detail="Action réservée aux techniciens.")
+        raise HTTPException(status_code=403, detail=RESERVE_TECHNICIENS)
     return utilisateur

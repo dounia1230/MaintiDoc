@@ -48,11 +48,11 @@ def api(monkeypatch, tmp_path):
     (figures / "voyant.png").write_bytes(png_valide())
     appels = []
 
-    async def interroger(question, photo_reference=""):
+    async def interroger(question, photo_reference="", **options):
         appels.append((question, photo_reference))
         if question == "Échec":
             raise ConnectionError("Serveur indisponible")
-        return {"reponse": REPONSE, "parcours": PARCOURS}
+        return {"conversation_id": "c1", "reponse": REPONSE, "parcours": PARCOURS}
 
     monkeypatch.setattr(api_main, "interroger", interroger)
     # Un technicien connecté ; les tests de clés passent par tests/test_comptes.py.
@@ -286,7 +286,7 @@ def test_api_injoignable_donne_la_commande_de_demarrage(
 def test_delai_depasse_sur_une_question_ne_parle_pas_d_indexation(
     api, monkeypatch, erreur
 ):
-    async def interroger(question, photo_reference=""):
+    async def interroger(question, photo_reference="", **options):
         raise erreur
 
     monkeypatch.setattr(api_main, "interroger", interroger)

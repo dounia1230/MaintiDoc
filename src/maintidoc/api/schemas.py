@@ -1,5 +1,8 @@
 """Schémas de réponse partagés par l'API et par les exports d'entraînement."""
 
+from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -39,8 +42,39 @@ class ReponseDocumentaire(BaseModel):
     )
 
 
+class Brouillon(BaseModel):
+    """Brouillon de ticket proposé au technicien, identifié par son empreinte."""
+
+    id: str
+    equipement: str
+    titre: str
+    description: str
+    empreinte: str
+    expire_le: datetime
+
+
+class Ticket(BaseModel):
+    id: str
+    equipement: str
+    titre: str
+    deja_cree: bool = False
+
+
+class Approbation(BaseModel):
+    """Décision du technicien sur le brouillon affiché, désigné par son empreinte."""
+
+    decision: Literal["approuver", "annuler"]
+    empreinte: str
+
+
 class Reponse(ReponseDocumentaire):
-    """Réponse de /questions : la réponse documentaire, le parcours et les figures."""
+    """Réponse de /questions et de /approbation : réponse, parcours, figures et,
+    pour la maintenance, le brouillon en attente ou le ticket créé."""
 
     parcours: list[str]
     figures: list[Figure]
+    conversation_id: str
+    statut: Literal["terminee", "approbation_requise"] = "terminee"
+    brouillon: Brouillon | None = None
+    ticket: Ticket | None = None
+    erreur: str | None = None

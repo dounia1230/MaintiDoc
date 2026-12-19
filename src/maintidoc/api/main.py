@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -14,8 +15,8 @@ from pydantic import BaseModel, StringConstraints
 from qdrant_client.http.exceptions import ApiException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from maintidoc.agents.graph import interroger
-from maintidoc.api.schemas import Compte, Reponse
+from maintidoc.agents.graph import etat_conversation, interroger, reprendre
+from maintidoc.api.schemas import Approbation, Compte, Reponse
 from maintidoc.config import (
     API_URL,
     LONGUEUR_MAX_QUESTION,
@@ -28,7 +29,13 @@ from maintidoc.ingestion.uploads import trouver_photo
 from maintidoc.mcp.client import indexer_manuels, message_erreur
 from maintidoc.retrieval.figures import figures_reponse, sources_reponse
 from maintidoc.retrieval.vector_store import manuels_indexes
-from maintidoc.security.identite import Utilisateur, technicien, utilisateur_courant
+from maintidoc.security.identite import (
+    RESERVE_TECHNICIENS,
+    Utilisateur,
+    technicien,
+    utilisateur_courant,
+)
+from maintidoc.security.jetons import SecretAbsent, jeton_approbation
 
 app = FastAPI(
     title="MAINTiDOC",
@@ -37,6 +44,15 @@ app = FastAPI(
 Identite = Annotated[Utilisateur, Depends(utilisateur_courant)]
 # Modifier le corpus partagé (import de PDF, indexation) est réservé aux techniciens.
 Technicien = Annotated[Utilisateur, Depends(technicien)]
+
+# Un verrou par conversation : deux clics simultanés ne reprennent le fil qu'une fois.
+VERROUS: dict[str, asyncio.Lock] = {}
+BROUILLON_INTROUVABLE = (
+    "Brouillon introuvable ou expiré (l'API a pu redémarrer) : reposez la question."
+)
+AUTRE_COMPTE = "Ce brouillon appartient à un autre compte."
+BROUILLON_CHANGE = "Le brouillon a changé : vérifiez le contenu affiché et recommencez."
+BROUILLON_EXPIRE = "Brouillon expiré (15 minutes) : reposez la question."
 
 ADRESSE = urlsplit(API_URL)
 HOTES_AUTORISES = sorted({"127.0.0.1", "localhost", ADRESSE.hostname or "127.0.0.1"})
@@ -131,11 +147,20 @@ async def poser_question(demande: Question, utilisateur: Identite):
         except FileNotFoundError as erreur:
             raise HTTPException(status_code=404, detail=str(erreur)) from erreur
     try:
-        resultat = await interroger(demande.question, demande.photo_reference)
+        resultat = await interroger(
+            demande.question,
+            demande.photo_reference,
+            utilisateur=utilisateur.en_dict(),
+        )
     except Exception as erreur:
         raise HTTPException(
             status_code=503, detail=message_erreur(erreur, "question")
         ) from erreur
+    return reponse_api(resultat)
+
+
+def reponse_api(resultat: dict) -> dict:
+    """Ajoute au résultat du graphe les sources et les figures citées dans le texte."""
     figures = [
         {
             "legende": figure["legende"],
@@ -148,6 +173,55 @@ async def poser_question(demande: Question, utilisateur: Identite):
         "sources": sources_reponse(resultat["reponse"]),
         "figures": figures,
     }
+
+
+def expire(brouillon: dict) -> bool:
+    return datetime.fromisoformat(brouillon["expire_le"]) <= datetime.now(timezone.utc)
+
+
+@app.post("/conversations/{conversation_id}/approbation", response_model=Reponse)
+async def approuver(
+    conversation_id: str, approbation: Approbation, utilisateur: Identite
+):
+    """Approuver ou annuler le brouillon affiché ; seule l'API signe le jeton."""
+    if await etat_conversation(conversation_id) is None:
+        raise HTTPException(status_code=404, detail=BROUILLON_INTROUVABLE)
+    async with VERROUS.setdefault(conversation_id, asyncio.Lock()):
+        # Relu sous le verrou : un clic concurrent a pu terminer le fil entre-temps.
+        etat = await etat_conversation(conversation_id)
+        if etat is None:
+            raise HTTPException(status_code=404, detail=BROUILLON_INTROUVABLE)
+        proprietaire = (etat["utilisateur"] or {}).get("identifiant")
+        if proprietaire != utilisateur.identifiant:
+            raise HTTPException(status_code=403, detail=AUTRE_COMPTE)
+        if not etat["en_attente"]:
+            return reponse_api(etat["resultat"])
+        brouillon = etat["brouillon"]
+        if approbation.empreinte != brouillon["empreinte"]:
+            raise HTTPException(status_code=409, detail=BROUILLON_CHANGE)
+        decision = {"decision": "annuler"}
+        if approbation.decision == "approuver":
+            if utilisateur.role != "technicien":
+                raise HTTPException(status_code=403, detail=RESERVE_TECHNICIENS)
+            if expire(brouillon):
+                raise HTTPException(status_code=410, detail=BROUILLON_EXPIRE)
+            try:
+                jeton = jeton_approbation(
+                    brouillon["id"],
+                    utilisateur.identifiant,
+                    brouillon["equipement"],
+                    brouillon["empreinte"],
+                )
+            except SecretAbsent as erreur:
+                raise HTTPException(status_code=503, detail=str(erreur)) from erreur
+            decision = {"decision": "approuver", "jeton": jeton}
+        try:
+            resultat = await reprendre(conversation_id, decision)
+        except Exception as erreur:
+            raise HTTPException(
+                status_code=503, detail=message_erreur(erreur, "question")
+            ) from erreur
+    return reponse_api(resultat)
 
 
 def enregistrer(fichier: UploadFile, extensions: set[str], formats: str) -> Path:
