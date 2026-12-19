@@ -7,6 +7,7 @@ ticket : la colonne brouillon est unique.
 
 import json
 import sqlite3
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -43,6 +44,8 @@ CREATE TABLE tickets (
 );
 """
 COLONNES_TICKET = "id, equipement, titre, description, statut, cree_par, cree_le"
+# Deux premiers appels simultanés ne doivent pas construire la base en même temps.
+VERROU_INITIALISATION = threading.Lock()
 
 
 def chemin_base() -> Path:
@@ -66,6 +69,14 @@ def initialiser(reinitialiser: bool = False) -> Path:
     chemin = chemin_base()
     if chemin.exists() and not reinitialiser:
         return chemin
+    with VERROU_INITIALISATION:
+        if chemin.exists() and not reinitialiser:
+            return chemin
+        _construire(chemin)
+    return chemin
+
+
+def _construire(chemin: Path) -> None:
     graine_chemin = chemin_graine()
     if not graine_chemin.is_file():
         raise FileNotFoundError(f"Graine du parc absente : {graine_chemin}")
@@ -98,7 +109,6 @@ def initialiser(reinitialiser: bool = False) -> Path:
         conn.execute("COMMIT")
     finally:
         conn.close()
-    return chemin
 
 
 @contextmanager

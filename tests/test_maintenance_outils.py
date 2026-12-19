@@ -1,6 +1,8 @@
 """Service de maintenance simulé : lecture par site et création de tickets."""
 
 import shutil
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -8,6 +10,12 @@ import pytest
 from maintidoc import config
 from maintidoc.database import maintenance
 from maintidoc.mcp import maintenance_outils as outils
+from maintidoc.security.jetons import (
+    DUREE_APPROBATION,
+    empreinte_brouillon,
+    jeton_identite,
+    signer,
+)
 
 GRAINE = Path(__file__).resolve().parents[1] / "data" / "maintenance" / "parc_demo.json"
 TECH_CASA = {"identifiant": "tech.casa", "role": "technicien", "sites": ["CASA"]}
@@ -77,3 +85,122 @@ def test_base_creee_depuis_la_graine_puis_reinitialisee(base):
     with maintenance.connexion() as conn:
         assert maintenance.ticket_par_brouillon(conn, "b1") is None
     assert nombre_tickets() == 3
+
+
+TITRE = "Bourrage"
+DESCRIPTION = "Bourrages répétés"
+
+
+def jeton(
+    utilisateur="tech.casa",
+    equipement="IMP-CASA-01",
+    titre=TITRE,
+    description=DESCRIPTION,
+    brouillon="b1",
+    maintenant=None,
+):
+    charge = {
+        "type": "approbation",
+        "brouillon": brouillon,
+        "utilisateur": utilisateur,
+        "equipement": equipement,
+        "empreinte": empreinte_brouillon(equipement, titre, description),
+    }
+    return signer(charge, DUREE_APPROBATION, maintenant=maintenant)
+
+
+def creer(utilisateur=TECH_CASA, equipement="IMP-CASA-01", titre=TITRE, **options):
+    j = options.pop("jeton", None) or jeton()
+    return outils.creer_ticket(
+        utilisateur, equipement, titre, DESCRIPTION, j, **options
+    )
+
+
+def test_creation_puis_meme_brouillon_meme_ticket(base, secret):
+    j = jeton()
+    premier = outils.creer_ticket(TECH_CASA, "IMP-CASA-01", TITRE, DESCRIPTION, j)
+    second = outils.creer_ticket(TECH_CASA, "imp-casa-01", TITRE, DESCRIPTION, j)
+    assert (premier["id"], premier["deja_cree"]) == ("T-0004", False)
+    assert (second["id"], second["deja_cree"]) == ("T-0004", True)
+    assert premier["cree_par"] == "tech.casa" and premier["titre"] == TITRE
+    assert nombre_tickets() == 4
+
+
+def test_deux_clics_simultanes_un_seul_ticket(base, secret):
+    j = jeton()
+    barriere = threading.Barrier(2)
+    resultats = []
+
+    def cliquer():
+        barriere.wait()
+        resultats.append(
+            outils.creer_ticket(TECH_CASA, "IMP-CASA-01", TITRE, DESCRIPTION, j)
+        )
+
+    fils = [threading.Thread(target=cliquer) for _ in range(2)]
+    for fil in fils:
+        fil.start()
+    for fil in fils:
+        fil.join(timeout=20)
+    assert len(resultats) == 2
+    assert {r["id"] for r in resultats} == {"T-0004"}
+    assert sorted(r["deja_cree"] for r in resultats) == [False, True]
+    assert nombre_tickets() == 4
+
+
+@pytest.mark.parametrize(
+    "options, message",
+    [
+        (
+            {"titre": "Autre titre"},
+            "Le contenu du ticket ne correspond pas au brouillon approuvé",
+        ),
+        (
+            {"jeton": "utilisateur"},
+            "Jeton d'approbation émis pour un autre utilisateur",
+        ),
+        (
+            {"jeton": "equipement"},
+            "Jeton d'approbation émis pour un autre équipement",
+        ),
+        ({"jeton": "abc.def"}, "Jeton d'approbation invalide"),
+    ],
+)
+def test_jeton_ou_contenu_refuses(base, secret, options, message):
+    remplacements = {
+        "utilisateur": lambda: jeton(utilisateur="tech.rabat"),
+        "equipement": lambda: jeton(equipement="IMP-CASA-02"),
+        "abc.def": lambda: "abc.def",
+    }
+    if "jeton" in options:
+        options = {"jeton": remplacements[options["jeton"]]()}
+    with pytest.raises(outils.RefusMaintenance, match=message):
+        creer(**options)
+    assert nombre_tickets() == 3
+
+
+def test_lecteur_et_autre_site_refuses_avant_le_jeton(base, secret):
+    with pytest.raises(
+        outils.RefusMaintenance,
+        match="Accès refusé : votre compte ne peut pas créer de ticket.",
+    ):
+        creer(utilisateur=LECTEUR, jeton=jeton(utilisateur="lecteur.casa"))
+    with pytest.raises(outils.RefusMaintenance, match="^Accès refusé"):
+        creer(utilisateur=TECH_RABAT, jeton=jeton(utilisateur="tech.rabat"))
+    assert nombre_tickets() == 3
+
+
+def test_jeton_expire(base, secret):
+    t0 = time.time()
+    j = jeton(maintenant=t0)
+    with pytest.raises(outils.RefusMaintenance, match="Jeton d'approbation expiré"):
+        creer(jeton=j, maintenant=t0 + 121)
+    assert nombre_tickets() == 3
+    ticket = creer(jeton=j, maintenant=t0)
+    rappel = creer(jeton=j, maintenant=t0 + 999)
+    assert rappel["id"] == ticket["id"] and rappel["deja_cree"] is True
+
+
+def test_jeton_d_identite_refuse_comme_approbation(base, secret):
+    with pytest.raises(outils.RefusMaintenance, match="Jeton d'approbation invalide"):
+        creer(jeton=jeton_identite("tech.casa"))
