@@ -15,6 +15,7 @@ from qdrant_client.http.exceptions import ApiException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from maintidoc.agents.graph import interroger
+from maintidoc.api.schemas import Reponse
 from maintidoc.config import (
     API_URL,
     LONGUEUR_MAX_QUESTION,
@@ -64,24 +65,6 @@ class Question(BaseModel):
         ),
     ]
     photo_reference: str = ""
-
-
-class Source(BaseModel):
-    source: str
-    page: int
-    figure: str | None = None
-
-
-class Figure(BaseModel):
-    legende: str
-    contenu_base64: str
-
-
-class Reponse(BaseModel):
-    reponse: str
-    parcours: list[str]
-    sources: list[Source]
-    figures: list[Figure]
 
 
 class Sante(BaseModel):

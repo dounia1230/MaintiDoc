@@ -16,6 +16,7 @@ from qdrant_client.http.exceptions import ResponseHandlingException
 from maintidoc import config
 from maintidoc.api import client as api_client
 from maintidoc.api import main as api_main
+from maintidoc.api import schemas
 from maintidoc.ingestion import uploads
 from maintidoc.security.identite import utilisateur_courant
 
@@ -64,6 +65,7 @@ def test_question_renvoie_reponse_parcours_sources_figures(api):
     corps = reponse.json()
     assert corps["reponse"] == REPONSE
     assert corps["parcours"] == PARCOURS
+    assert corps["incertitude"] is None and corps["clarification"] is None
     assert corps["sources"] == [
         {"source": "manuel.pdf", "page": 2, "figure": "processed/figures/voyant.png"}
     ]
@@ -320,3 +322,13 @@ def test_page_docs_de_l_api_reste_utilisable(api):
         "/questions", headers={"origin": origine}, json={"question": "E02 ?"}
     )
     assert reponse.status_code == 200
+
+
+def test_reponse_api_reutilise_le_schema_documentaire(api):
+    assert issubclass(schemas.Reponse, schemas.ReponseDocumentaire)
+    assert set(schemas.ReponseDocumentaire.model_fields) == {
+        "reponse",
+        "sources",
+        "incertitude",
+        "clarification",
+    }
