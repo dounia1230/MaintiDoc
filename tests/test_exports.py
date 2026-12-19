@@ -18,6 +18,7 @@ def ex(
         "split": split,
         "statut": statut,
         "langue": langue,
+        "famille": "imprimante",
         "type": type,
         "question": "Où est le réservoir ?",
         "reponse": "À droite.",
@@ -225,3 +226,22 @@ def test_export_llamafactory_signale_un_essai_technique(tmp_path):
     assert provenance["essai_technique"] is True and provenance["train"] == 2
     officielle = json.loads((tmp_path / "officiel" / "export.json").read_text("utf-8"))
     assert officielle["essai_technique"] is False
+
+
+def test_export_llamafactory_metadonnees_alignees(tmp_path):
+    # LLaMA-Factory ne lit pas ce fichier ; l'évaluation y trouve langue et identifiant.
+    exemples = [ex(AVEC_REPONSE, langue="en"), ex(SANS_REPONSE), ex("c" * 12, "val")]
+    exports.exporter_llamafactory(exemples, tmp_path)
+    meta = json.loads((tmp_path / "metadonnees_train.json").read_text("utf-8"))
+    entrees = json.loads((tmp_path / "maintidoc_train.json").read_text("utf-8"))
+    assert len(meta) == len(entrees) == 2
+    assert meta[0] == {
+        "id": AVEC_REPONSE,
+        "langue": "en",
+        "famille": "imprimante",
+        "type": "texte",
+        "sans_reponse": False,
+    }
+    assert meta[1]["sans_reponse"] is True
+    info = json.loads((tmp_path / "dataset_info.json").read_text("utf-8"))
+    assert all("metadonnees" not in v["file_name"] for v in info.values())

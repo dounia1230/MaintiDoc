@@ -223,7 +223,7 @@ maintidoc/
 │   ├── ingestion/        pdf_parser, image_extractor, chunking, pipeline, uploads
 │   ├── embeddings/       text_encoder (BGE-M3), image_encoder (CLIP)
 │   ├── retrieval/        vector_store, retriever, rag, figures, fusion, reranker
-│   ├── models/           vlm (génération et description d'images)
+│   ├── models/           vlm (génération et description d'images), qwen_vl (Qwen2.5-VL local)
 │   ├── training/         dataset, negatifs, verification, exports, train, perte, evaluate, cli
 │   ├── agents/           state, nodes, graph, garantie
 │   ├── mcp/              server, tools, client
@@ -248,6 +248,7 @@ maintidoc/
 | `ingestion/uploads.py` | Validation et enregistrement des fichiers importés, recherche des photos |
 | `embeddings/` | Embeddings BGE-M3 (texte) et CLIP (images) |
 | `models/vlm.py` | Modèle de chat et descriptions visuelles mises en cache |
+| `models/qwen_vl.py` | Chargement unique de Qwen2.5-VL 4 bits sur le GPU, avec ou sans adaptateurs LoRA (entraînement, évaluation, API) |
 | `retrieval/vector_store.py` | Collections Qdrant, filtres, recherche vectorielle et versions publiées |
 | `retrieval/retriever.py` | Recherche BM25/vectorielle et sélection des figures |
 | `retrieval/rag.py` | Recherche documentaire et génération de réponses sourcées |
@@ -256,6 +257,8 @@ maintidoc/
 | `training/` | Jeu d'adaptation du reranker : génération, négatifs, vérification, exports et commande `maintidoc-dataset` |
 | `training/train.py`, `training/evaluate.py` | Fine-tuning versionné du reranker et comparaison nDCG@5/MRR@10 (commande `maintidoc-reranker`) |
 | `training/vlm.py` | Adaptation LoRA de Qwen2.5-VL 4 bits sur l'export LLaMA-Factory (script `train_qwen_vl_local.py`) |
+| `training/evaluate_qwen_vl.py` | Comparaison 3B, 3B + LoRA et 7B : JSON valide, citations, langue, clarification |
+| `training/depot.py` | Commit et état de l'arbre de travail enregistrés avec chaque entraînement |
 | `mcp/server.py`, `mcp/tools.py` | Serveur MCP et outils documentaires |
 | `mcp/client.py` | Client MCP, indexation à distance et messages d'erreur |
 | `api/main.py` | API FastAPI : `/health`, `/questions`, `/documents`, `/photos`, `/index` |
@@ -385,6 +388,16 @@ uv run python train_qwen_vl_local.py --model unsloth/Qwen2.5-VL-3B-Instruct-bnb-
 ```
 
 Le script (`maintidoc.training.vlm`) lit l'export LLaMA-Factory (`--train` : le dossier ou `maintidoc_train.json` ; la validation voisine est prise par défaut). Le modèle 4 bits reste gelé : des adaptateurs LoRA (rang 16) s'entraînent sur l'attention et les MLP du modèle de langue, pas sur la tour de vision. La perte ne porte que sur la réponse JSON, et les logits ne sont calculés que pour elle, ce qui tient dans 8 Go. Une conversation par passage, 8 par pas, 2 epochs à 2e-4 ; images limitées à 512 jetons visuels ; une conversation de plus de 4 096 jetons est écartée plutôt que tronquée. Le meilleur point est choisi sur la perte de validation. `--out` reçoit les adaptateurs, le processeur et `entrainement.json` (export d'origine, empreintes SHA-256 des fichiers, réglages, commit, pertes). Le paquet Unsloth n'est pas nécessaire : le modèle `…-bnb-4bit` se charge avec transformers, peft et bitsandbytes. `outputs/` n'est pas versionné.
+
+Le chargement passe par `maintidoc.models.qwen_vl.charger_qwen_vl`, commun à l'entraînement et à l'évaluation, et prêt pour l'API. Il garde la configuration 4 bits du modèle et remet en bf16 le merger de la tour de vision, que transformers 5.27 convertit à tort.
+
+Les deux entraînements (reranker et Qwen2.5-VL) enregistrent le commit et l'indicateur `arbre_modifie` au lancement. Un vrai entraînement refuse de partir si l'arbre de travail a des modifications non commitées ; un essai technique part et le signale.
+
+```powershell
+uv run python -m maintidoc.training.evaluate_qwen_vl --export data/datasets/llamafactory --adaptateur outputs/maintidoc-qwen25vl-3b-lora --out outputs/evaluation-qwen-vl
+```
+
+L'évaluation fait répondre trois configurations aux conversations de test, avec l'invite de l'entraînement : Qwen2.5-VL-3B de base, 3B + LoRA et Qwen2.5-VL-7B de base, en 4 bits et en génération gloutonne. Elle mesure le taux de JSON conforme à `ReponseDocumentaire`, la citation du fichier et de la page attendus, la langue de la réponse et la clarification sur les questions sans réponse dans les extraits, puis écrit `evaluation.md` (tableau) et `evaluation.json` (sorties et mesures par question). Les générations de chaque configuration sont gardées dans `generations/` : relancée avec les mêmes réglages, l'évaluation les reprend. L'export doit contenir `metadonnees_test.json`, que `maintidoc-dataset exporter` écrit depuis cette version.
 
 ## Vérification et dépannage
 

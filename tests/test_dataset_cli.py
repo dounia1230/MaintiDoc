@@ -83,6 +83,8 @@ def test_cli_exporter_essai_technique_dans_un_dossier_a_part(commande):
         "split": "train",
         "statut": "a_verifier",
         "langue": "fr",
+        "famille": "imprimante",
+        "type": "texte",
         "question": "Q ?",
         "reponse": "R.",
         "citation": {"fichier": "epson_guide.pdf", "page": 3},

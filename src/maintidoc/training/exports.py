@@ -174,22 +174,36 @@ def _entree(exemple: dict, dossier: Path) -> tuple[dict, bool]:
 def exporter_llamafactory(
     exemples: list[dict], dossier: Path, essai_technique: bool = False
 ) -> dict[str, int]:
-    """Écrit maintidoc_{partie}.json, les images copiées, dataset_info.json et export.json."""
+    """Écrit maintidoc_{partie}.json, leurs métadonnées, les images, dataset_info.json
+    et export.json."""
     retenus = _exportables(exemples, essai_technique)
     dossier.mkdir(parents=True, exist_ok=True)
     comptes = {"sans_reponse": 0}
     info = {}
     for partie in PARTIES:
-        entrees = []
+        entrees, metadonnees = [], []
         for exemple in retenus:
             if exemple["split"] != partie:
                 continue
             entree, vide = _entree(exemple, dossier)
             entrees.append(entree)
+            metadonnees.append(
+                {
+                    "id": exemple["id"],
+                    "langue": exemple["langue"],
+                    "famille": exemple["famille"],
+                    "type": exemple["type"],
+                    "sans_reponse": vide,
+                }
+            )
             comptes["sans_reponse"] += vide
         nom = f"maintidoc_{partie}.json"
         (dossier / nom).write_text(
             json.dumps(entrees, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        # Aligné sur les conversations ; LLaMA-Factory ne lit que dataset_info.json.
+        (dossier / f"metadonnees_{partie}.json").write_text(
+            json.dumps(metadonnees, ensure_ascii=False, indent=1), encoding="utf-8"
         )
         comptes[partie] = len(entrees)
         info[f"maintidoc_{partie}"] = {
