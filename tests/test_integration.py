@@ -17,9 +17,9 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 from PIL import Image, ImageDraw
 from qdrant_client import QdrantClient
 
-import agents
-import config
-from orchestrateur import construire_graphe
+from maintidoc import config
+from maintidoc.agents.graph import construire_graphe
+from maintidoc.mcp import client
 
 
 @pytest.mark.skipif(
@@ -28,9 +28,9 @@ from orchestrateur import construire_graphe
 )
 def test_pdf_photo_bge_qdrant_mcp_langgraph(tmp_path, monkeypatch):
     dossier = tmp_path / "corpus"
-    (dossier / "manuels").mkdir(parents=True)
-    (dossier / "photos").mkdir()
-    photo = dossier / "photos" / "voyant.png"
+    (dossier / "documents").mkdir(parents=True)
+    (dossier / "images").mkdir()
+    photo = dossier / "images" / "voyant.png"
     image = Image.new("RGB", (200, 160), "white")
     dessin = ImageDraw.Draw(image)
     dessin.polygon([(100, 20), (20, 140), (180, 140)], fill="red")
@@ -45,7 +45,7 @@ def test_pdf_photo_bge_qdrant_mcp_langgraph(tmp_path, monkeypatch):
             "La figure represente un voyant triangulaire rouge.",
         )
         page.insert_image(pymupdf.Rect(40, 180, 240, 340), filename=str(photo))
-        pdf.save(dossier / "manuels" / "manuel_smoke.pdf")
+        pdf.save(dossier / "documents" / "manuel_smoke.pdf")
     with socket.socket() as prise:
         prise.bind(("127.0.0.1", 0))
         port = prise.getsockname()[1]
@@ -58,12 +58,12 @@ def test_pdf_photo_bge_qdrant_mcp_langgraph(tmp_path, monkeypatch):
         "PYTHONUNBUFFERED": "1",
     }
     demarrage = (
-        "import sys; from pathlib import Path; import config; "
-        "config.DATA=Path(sys.argv[1]); import mcp_server; "
-        "mcp_server.mcp.settings.port=int(sys.argv[2]); "
-        "mcp_server.mcp.run(transport='streamable-http')"
+        "import sys; from pathlib import Path; from maintidoc import config; "
+        "config.DATA=Path(sys.argv[1]); from maintidoc.mcp import server; "
+        "server.mcp.settings.port=int(sys.argv[2]); "
+        "server.mcp.run(transport='streamable-http')"
     )
-    monkeypatch.setattr(agents, "MCP_URL", url)
+    monkeypatch.setattr(client, "MCP_URL", url)
     journal = tmp_path / "mcp.log"
 
     async def parcours():

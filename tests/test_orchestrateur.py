@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import AIMessage
 
-import orchestrateur
+from maintidoc.agents import graph, nodes
 
 
 @pytest.mark.parametrize("categorie", ["garantie", "documentation"])
@@ -28,12 +28,12 @@ def test_un_seul_specialiste_puis_retour(monkeypatch, categorie):
         assert photo_reference == "photo_test"
         return AgentSimule()
 
-    monkeypatch.setattr(orchestrateur, "modele", RouteurSimule)
-    monkeypatch.setattr(orchestrateur, "creer_agent_garantie", AgentSimule)
-    monkeypatch.setattr(orchestrateur, "creer_agent_documentaire", documentaire)
+    monkeypatch.setattr(nodes, "modele", RouteurSimule)
+    monkeypatch.setattr(nodes, "creer_agent_garantie", AgentSimule)
+    monkeypatch.setattr(nodes, "creer_agent_documentaire", documentaire)
 
     async def executer():
-        graphe = orchestrateur.construire_graphe()
+        graphe = graph.construire_graphe()
         return [
             maj
             async for maj in graphe.astream(

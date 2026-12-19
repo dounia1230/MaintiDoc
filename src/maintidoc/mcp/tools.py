@@ -1,19 +1,10 @@
-"""Publication des outils documentaires MAINTiDOC en MCP Streamable HTTP."""
+"""Outils documentaires exposés par le serveur MCP, sérialisés par un verrou d'index."""
 
 import asyncio
 
-from mcp.server.fastmcp import FastMCP
+from maintidoc.ingestion.pipeline import main as reconstruire_index
+from maintidoc.retrieval.rag import repondre_documentation
 
-from ingestion import main as reconstruire_index
-from rag import repondre_documentation
-
-mcp = FastMCP(
-    name="maintidoc-documentation",
-    host="127.0.0.1",
-    port=24001,
-    stateless_http=True,
-    json_response=True,
-)
 verrou_index = asyncio.Lock()
 tache_indexation = None
 
@@ -28,9 +19,8 @@ async def executer_indexation() -> str:
     )
 
 
-@mcp.tool()
 async def indexer_manuels() -> str:
-    """Indexer les PDF de data/manuels ou attendre l'indexation déjà en cours."""
+    """Indexer les PDF de data/documents ou attendre l'indexation déjà en cours."""
     global tache_indexation
     # Tous les clients attendent le même calcul, même après une déconnexion.
     if tache_indexation is None or tache_indexation.done():
@@ -38,9 +28,8 @@ async def indexer_manuels() -> str:
     return await asyncio.shield(tache_indexation)
 
 
-@mcp.tool()
 async def rag_multimodal(question: str, photo_reference: str = "") -> str:
-    """Dépanner un appareil à partir des manuels et d'une éventuelle photo dans data/photos.
+    """Dépanner un appareil à partir des manuels et d'une éventuelle photo dans data/images.
 
     Transmettre la question complète et la référence exacte de la photo si elle est fournie.
     Renvoie une réponse en français accompagnée des sources (manuel, page, figure).
@@ -56,7 +45,3 @@ async def rag_multimodal(question: str, photo_reference: str = "") -> str:
     if not references:
         return resultat["reponse"]
     return resultat["reponse"] + "\n\nSources consultées :\n" + "\n".join(references)
-
-
-if __name__ == "__main__":
-    mcp.run(transport="streamable-http")

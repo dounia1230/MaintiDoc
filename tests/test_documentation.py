@@ -12,20 +12,20 @@ from llama_index.core.embeddings import MockEmbedding
 from llama_index.core.schema import TextNode
 from PIL import Image
 
-import ingestion
-import mcp_server
-import rag
-import recherche
-from recherche import figures_des_pages, rechercher_passages
+from maintidoc import config
+from maintidoc.ingestion import pdf_parser, pipeline
+from maintidoc.mcp import tools
+from maintidoc.retrieval import rag, retriever
+from maintidoc.retrieval.retriever import figures_des_pages, rechercher_passages
 
 
 @pytest.fixture
 def documents_test(tmp_path):
-    (tmp_path / "manuels").mkdir()
-    (tmp_path / "photos").mkdir()
-    photo = tmp_path / "photos" / "photo_test.png"
+    (tmp_path / "documents").mkdir()
+    (tmp_path / "images").mkdir()
+    photo = tmp_path / "images" / "photo_test.png"
     Image.new("RGB", (32, 32), "red").save(photo)
-    manuel = tmp_path / "manuels" / "manuel_test.pdf"
+    manuel = tmp_path / "documents" / "manuel_test.pdf"
     with pymupdf.open() as pdf:
         page = pdf.new_page()
         page.insert_text((40, 40), "Le bac a papier est vide. Ajouter du papier.")
@@ -88,15 +88,15 @@ def bases(monkeypatch, tmp_path):
                 pixels.append(image.getpixel((0, 0)))
         return [[1.0, 0.0, 0.0] for _ in chemins]
 
-    monkeypatch.setattr(ingestion, "DATA", tmp_path)
-    monkeypatch.setattr(ingestion, "preparer_stockage", lambda: None)
-    monkeypatch.setattr(ingestion, "publier_index", publier)
-    monkeypatch.setattr(ingestion, "embeddings", lambda: MockEmbedding(embed_dim=16))
-    monkeypatch.setattr(recherche, "embeddings", lambda: MockEmbedding(embed_dim=16))
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(pipeline, "preparer_stockage", lambda: None)
+    monkeypatch.setattr(pipeline, "publier_index", publier)
+    monkeypatch.setattr(pipeline, "embeddings", lambda: MockEmbedding(embed_dim=16))
+    monkeypatch.setattr(retriever, "embeddings", lambda: MockEmbedding(embed_dim=16))
     monkeypatch.setattr(
-        ingestion, "decrire_image", lambda chemin: "Carré rouge visible dans la figure."
+        pipeline, "decrire_image", lambda chemin: "Carré rouge visible dans la figure."
     )
-    for module in [ingestion, rag]:
+    for module in [pipeline, rag]:
         monkeypatch.setattr(module, "base_documentaire", lambda: textes)
         monkeypatch.setattr(module, "base_figures", lambda: images)
         monkeypatch.setattr(module, "etat_index", lambda: etat or None)
@@ -120,7 +120,7 @@ def noeud(texte, page=1, source="manuel.pdf", type="texte", **metadata):
 
 def test_extraction_llamaindex_texte_image_et_tableau(bases, documents_test):
     manuel, _ = documents_test
-    documents = ingestion.extraire_pdf(manuel)
+    documents = pdf_parser.extraire_pdf(manuel)
     assert {n.metadata["type"] for n in documents} == {"texte", "figure", "tableau"}
     assert all(
         n.metadata["source"] == manuel.name and n.metadata["page"] == 1
@@ -133,7 +133,7 @@ def test_extraction_llamaindex_texte_image_et_tableau(bases, documents_test):
     ]
     assert "| E02 | Ajouter du papier |" in tableau.text
     figure = next(n for n in documents if n.metadata["type"] == "figure")
-    assert (ingestion.DATA / figure.metadata["image"]).is_file()
+    assert (config.DATA / figure.metadata["image"]).is_file()
 
 
 def test_extraction_ignore_un_bloc_image_vide(bases, documents_test, monkeypatch):
@@ -147,14 +147,14 @@ def test_extraction_ignore_un_bloc_image_vide(bases, documents_test, monkeypatch
         return resultat
 
     monkeypatch.setattr(pymupdf.Page, "get_text", get_text_avec_image_vide)
-    documents = ingestion.extraire_pdf(manuel)
+    documents = pdf_parser.extraire_pdf(manuel)
     assert sum(n.metadata["type"] == "figure" for n in documents) == 1
     assert any(n.metadata["type"] == "texte" for n in documents)
 
 
 def test_ingestion_indexe_les_descriptions_et_les_pixels(bases, documents_test):
     textes, images, etat, pixels = bases
-    resultat = ingestion.main()
+    resultat = pipeline.main()
     assert resultat["tableaux"] == 1 and resultat["figures"] == 1
     assert pixels == [(255, 0, 0)]
     descriptions = [d for d in textes.documents() if d.metadata["type"] == "figure"]
@@ -174,7 +174,7 @@ def test_dessin_vectoriel_converti_en_figure_indexable(bases, tmp_path):
         page.draw_circle((200, 200), 80, color=(1, 0, 0), fill=(1, 0, 0))
         pdf.save(manuel)
     figures = [
-        n for n in ingestion.extraire_pdf(manuel) if n.metadata["type"] == "figure"
+        n for n in pdf_parser.extraire_pdf(manuel) if n.metadata["type"] == "figure"
     ]
     assert len(figures) == 1
     assert figures[0].metadata["origine"] == "dessin_vectoriel"
@@ -386,9 +386,9 @@ def test_lots_et_version_active_preservee_en_cas_echec(
     textes.ajouter([noeud("Ancien manuel")])
     images.ajouter([noeud("Ancienne figure", type="figure")])
     donnees = [noeud(f"Passage {i}") for i in range(33)] + [
-        noeud("Figure", type="figure", image=f"photos/{photo.name}") for _ in range(9)
+        noeud("Figure", type="figure", image=f"images/{photo.name}") for _ in range(9)
     ]
-    monkeypatch.setattr(ingestion, "extraire_pdf", lambda pdf: donnees)
+    monkeypatch.setattr(pipeline, "extraire_pdf", lambda pdf: donnees)
     lots_textes, lots_figures, descriptions = [], [], []
 
     class EmbeddingsMesures(MockEmbedding):
@@ -410,19 +410,17 @@ def test_lots_et_version_active_preservee_en_cas_echec(
             raise RuntimeError("Vision indisponible")
         return "Carré rouge"
 
-    monkeypatch.setattr(
-        ingestion, "embeddings", lambda: EmbeddingsMesures(embed_dim=16)
-    )
-    monkeypatch.setattr(ingestion, "encoder_images", encoder)
-    monkeypatch.setattr(ingestion, "decrire_image", decrire)
+    monkeypatch.setattr(pipeline, "embeddings", lambda: EmbeddingsMesures(embed_dim=16))
+    monkeypatch.setattr(pipeline, "encoder_images", encoder)
+    monkeypatch.setattr(pipeline, "decrire_image", decrire)
     if echec:
         with pytest.raises(RuntimeError, match="précédent reste actif"):
-            ingestion.main()
+            pipeline.main()
         assert etat["version"] == "ancienne"
         assert [d.page_content for d in textes.documents()] == ["Ancien manuel"]
         assert [d.page_content for d in images.documents()] == ["Ancienne figure"]
     else:
-        assert ingestion.main() == {"passages": 33, "tableaux": 0, "figures": 9}
+        assert pipeline.main() == {"passages": 33, "tableaux": 0, "figures": 9}
         assert len(textes.documents()) == 42  # Passages et descriptions visuelles.
         assert len(images.documents()) == 9
         assert not textes.documents(version="ancienne")
@@ -443,8 +441,8 @@ def test_mcp_conserve_les_references_sans_llm(monkeypatch):
             ],
         }
 
-    monkeypatch.setattr(mcp_server, "repondre_documentation", resultat_rag)
-    texte = asyncio.run(mcp_server.rag_multimodal("E02 ?"))
+    monkeypatch.setattr(tools, "repondre_documentation", resultat_rag)
+    texte = asyncio.run(tools.rag_multimodal("E02 ?"))
     assert texte.startswith("Ajouter du papier.")
     assert "manuel.pdf, page 4, figure : figures/voyant.png" in texte
 
@@ -470,22 +468,22 @@ def test_mcp_partage_indexation_et_attend_avant_recherche(monkeypatch, deconnexi
             appels.append("recherche")
             return {"reponse": "Prêt", "sources": []}
 
-        monkeypatch.setattr(mcp_server, "verrou_index", asyncio.Lock())
-        monkeypatch.setattr(mcp_server, "tache_indexation", None)
-        monkeypatch.setattr(mcp_server, "reconstruire_index", reconstruire)
-        monkeypatch.setattr(mcp_server, "repondre_documentation", rechercher)
-        indexation = asyncio.create_task(mcp_server.indexer_manuels())
+        monkeypatch.setattr(tools, "verrou_index", asyncio.Lock())
+        monkeypatch.setattr(tools, "tache_indexation", None)
+        monkeypatch.setattr(tools, "reconstruire_index", reconstruire)
+        monkeypatch.setattr(tools, "repondre_documentation", rechercher)
+        indexation = asyncio.create_task(tools.indexer_manuels())
         try:
             await asyncio.wait_for(debut.wait(), timeout=5)
-            doublon = asyncio.create_task(mcp_server.indexer_manuels())
+            doublon = asyncio.create_task(tools.indexer_manuels())
             await asyncio.sleep(0)
             assert not doublon.done()
             if deconnexion:
                 indexation.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await indexation
-                assert mcp_server.verrou_index.locked()
-            recherche = asyncio.create_task(mcp_server.rag_multimodal("Question"))
+                assert tools.verrou_index.locked()
+            recherche = asyncio.create_task(tools.rag_multimodal("Question"))
             await asyncio.sleep(0)
             assert appels == ["indexation"]
             terminer.set()
@@ -517,13 +515,13 @@ def test_indexation_attend_la_recherche_en_cours(monkeypatch):
             appels.append("indexation")
             return {"passages": 3, "tableaux": 1, "figures": 1}
 
-        monkeypatch.setattr(mcp_server, "verrou_index", asyncio.Lock())
-        monkeypatch.setattr(mcp_server, "tache_indexation", None)
-        monkeypatch.setattr(mcp_server, "repondre_documentation", rechercher)
-        monkeypatch.setattr(mcp_server, "reconstruire_index", reconstruire)
-        recherche = asyncio.create_task(mcp_server.rag_multimodal("Question"))
+        monkeypatch.setattr(tools, "verrou_index", asyncio.Lock())
+        monkeypatch.setattr(tools, "tache_indexation", None)
+        monkeypatch.setattr(tools, "repondre_documentation", rechercher)
+        monkeypatch.setattr(tools, "reconstruire_index", reconstruire)
+        recherche = asyncio.create_task(tools.rag_multimodal("Question"))
         await asyncio.wait_for(debut.wait(), timeout=5)
-        indexation = asyncio.create_task(mcp_server.indexer_manuels())
+        indexation = asyncio.create_task(tools.indexer_manuels())
         try:
             await asyncio.sleep(0)
             assert not indexation.done() and not appels
@@ -546,13 +544,13 @@ def test_indexation_peut_reessayer_apres_echec(monkeypatch):
         return {"passages": 3, "tableaux": 1, "figures": 1}
 
     async def executer():
-        monkeypatch.setattr(mcp_server, "verrou_index", asyncio.Lock())
-        monkeypatch.setattr(mcp_server, "tache_indexation", None)
-        monkeypatch.setattr(mcp_server, "reconstruire_index", reconstruire)
+        monkeypatch.setattr(tools, "verrou_index", asyncio.Lock())
+        monkeypatch.setattr(tools, "tache_indexation", None)
+        monkeypatch.setattr(tools, "reconstruire_index", reconstruire)
         with pytest.raises(RuntimeError, match="Vision indisponible"):
-            await mcp_server.indexer_manuels()
-        assert not mcp_server.verrou_index.locked()
-        assert "terminée" in await mcp_server.indexer_manuels()
+            await tools.indexer_manuels()
+        assert not tools.verrou_index.locked()
+        assert "terminée" in await tools.indexer_manuels()
 
     asyncio.run(executer())
     assert len(appels) == 2
