@@ -6,13 +6,16 @@ from io import BytesIO
 from types import SimpleNamespace
 
 import httpx
+import pymupdf
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from maintidoc import config
 from maintidoc.api import main as api_main
+from maintidoc.ingestion import uploads
 from maintidoc.security.identite import utilisateur_courant
 
 REPONSE = (
@@ -26,6 +29,12 @@ def png_valide(taille=(160, 120)):
     flux = BytesIO()
     Image.new("RGB", taille, "blue").save(flux, format="PNG")
     return flux.getvalue()
+
+
+def pdf_valide():
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((40, 40), "Manuel de test")
+        return pdf.tobytes()
 
 
 @pytest.fixture
@@ -117,7 +126,17 @@ def test_health_resume_l_etat_des_services(api, monkeypatch, services, statut):
     assert reponse.json() == {"statut": statut, "services": services}
 
 
-@pytest.mark.parametrize("methode,route", [("get", "/health"), ("post", "/questions")])
+@pytest.mark.parametrize(
+    "methode,route",
+    [
+        ("get", "/health"),
+        ("post", "/questions"),
+        ("get", "/documents"),
+        ("post", "/documents"),
+        ("post", "/photos"),
+        ("post", "/index"),
+    ],
+)
 def test_chaque_route_identifie_l_utilisateur(api, methode, route):
     def refuser():
         raise HTTPException(status_code=401, detail="Identité requise")
@@ -126,3 +145,80 @@ def test_chaque_route_identifie_l_utilisateur(api, methode, route):
     options = {"json": {"question": "x"}} if methode == "post" else {}
     assert getattr(api.client, methode)(route, **options).status_code == 401
     assert api.appels == []
+
+
+def test_import_pdf_puis_photo_utilisable_dans_une_question(api):
+    document = api.client.post(
+        "/documents", files={"fichier": ("manuel.pdf", pdf_valide(), "application/pdf")}
+    )
+    assert document.status_code == 201
+    assert (config.dossier("documents") / document.json()["nom"]).is_file()
+    photo = api.client.post(
+        "/photos", files={"fichier": ("voyant.png", png_valide(), "image/png")}
+    )
+    assert photo.status_code == 201
+    reference = photo.json()["reference"]
+    assert (config.dossier("images") / reference).is_file()
+    question = {"question": "E02 ?", "photo_reference": reference}
+    assert api.client.post("/questions", json=question).status_code == 200
+    assert api.appels[-1] == ("E02 ?", reference)
+
+
+@pytest.mark.parametrize(
+    "route,nom,contenu,message,limite",
+    [
+        ("/documents", "photo.png", png_valide(), "Formats acceptés : PDF.", None),
+        (
+            "/photos",
+            "manuel.pdf",
+            pdf_valide(),
+            "Formats acceptés : PNG, JPEG et WebP.",
+            None,
+        ),
+        ("/documents", "faux.pdf", b"invalide", "Fichier invalide", None),
+        ("/photos", "faux.png", b"invalide", "Fichier invalide", None),
+        ("/documents", "manuel.pdf", pdf_valide(), "50 Mo", 10),
+    ],
+)
+def test_import_refuse_mauvais_type_ou_taille(
+    api, monkeypatch, route, nom, contenu, message, limite
+):
+    if limite:
+        monkeypatch.setattr(uploads, "TAILLE_MAX", limite)
+    reponse = api.client.post(route, files={"fichier": (nom, contenu)})
+    assert reponse.status_code == 422
+    assert message in reponse.json()["detail"]
+    assert not list(config.dossier("documents").glob("*"))
+    assert not list(config.dossier("images").glob("*"))
+
+
+def test_documents_indexes_et_qdrant_indisponible(api, monkeypatch):
+    monkeypatch.setattr(api_main, "manuels_indexes", lambda: ["A.pdf"])
+    assert api.client.get("/documents").json() == {"documents": ["A.pdf"]}
+
+    def indisponible():
+        raise ResponseHandlingException(ConnectionError("down"))
+
+    monkeypatch.setattr(api_main, "manuels_indexes", indisponible)
+    reponse = api.client.get("/documents")
+    assert reponse.status_code == 503
+    assert "Qdrant indisponible" in reponse.json()["detail"]
+
+
+def test_index_lance_mcp_et_deplie_les_groupes_erreurs(api, monkeypatch):
+    async def indexer():
+        return "Indexation terminée"
+
+    monkeypatch.setattr(api_main, "indexer_manuels", indexer)
+    reponse = api.client.post("/index")
+    assert reponse.status_code == 200
+    assert reponse.json() == {"message": "Indexation terminée"}
+
+    async def echec():
+        raise ExceptionGroup("TaskGroup", [httpx.ConnectError("")])
+
+    monkeypatch.setattr(api_main, "indexer_manuels", echec)
+    reponse = api.client.post("/index")
+    assert reponse.status_code == 502
+    assert "Serveur MCP injoignable" in reponse.json()["detail"]
+    assert "TaskGroup" not in reponse.json()["detail"]

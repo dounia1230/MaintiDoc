@@ -3,7 +3,6 @@
 import asyncio
 from contextlib import asynccontextmanager
 from io import BytesIO
-from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -184,18 +183,13 @@ def test_connexion_mcp_refusee_donne_la_commande_de_demarrage():
 
 
 @pytest.mark.parametrize("expiration", [False, True])
-def test_vrai_transport_mcp_et_expiration_de_la_connexion(
-    monkeypatch, tmp_path, expiration
-):
+def test_vrai_transport_mcp_et_expiration_de_la_connexion(monkeypatch, expiration):
     # Vrai échange HTTP local ; seul le travail d'indexation est simulé.
     import uvicorn
+    from fastapi.testclient import TestClient
     from mcp.server.fastmcp import FastMCP
-    from streamlit.testing.v1 import AppTest
 
-    from maintidoc.retrieval import vector_store
-
-    monkeypatch.setattr(config, "DATA", tmp_path)
-    monkeypatch.setattr(vector_store, "manuels_indexes", lambda: [])
+    from maintidoc.api import main as api_main
 
     mcp = FastMCP("test-indexation", stateless_http=True, json_response=True)
 
@@ -236,25 +230,17 @@ def test_vrai_transport_mcp_et_expiration_de_la_connexion(
             else:
                 assert await client.indexer_manuels() == "Indexation de test terminée"
 
-            def verifier_interface():
-                app = AppTest.from_file(
-                    str(
-                        Path(__file__).resolve().parents[1]
-                        / "clients"
-                        / "streamlit_app.py"
-                    ),
-                    default_timeout=20,
-                ).run()
-                app.button(key="indexer").click().run()
-                assert not app.exception
+            def verifier_api():
+                reponse = TestClient(api_main.app).post("/index")
                 if expiration:
-                    assert "délai d'attente" in app.error[0].value
-                    assert "TaskGroup" not in app.error[0].value
+                    assert reponse.status_code == 502
+                    assert "délai d'attente" in reponse.json()["detail"]
+                    assert "TaskGroup" not in reponse.json()["detail"]
                 else:
-                    assert app.success[0].value == "Indexation de test terminée"
+                    assert reponse.json() == {"message": "Indexation de test terminée"}
 
-            # Laisser la boucle HTTP active pendant que Streamlit utilise son propre thread.
-            await asyncio.to_thread(verifier_interface)
+            # Laisser la boucle HTTP active pendant que l'API utilise son propre thread.
+            await asyncio.to_thread(verifier_api)
         finally:
             serveur.should_exit = True
             await asyncio.wait_for(tache, timeout=5)

@@ -2,19 +2,23 @@
 
 import asyncio
 import base64
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, StringConstraints
+from qdrant_client.http.exceptions import ApiException
 
 from maintidoc.agents.graph import interroger
 from maintidoc.config import API_URL, MCP_URL, OLLAMA_URL, QDRANT_URL
+from maintidoc.ingestion import uploads
 from maintidoc.ingestion.uploads import trouver_photo
-from maintidoc.mcp.client import message_erreur
+from maintidoc.mcp.client import indexer_manuels, message_erreur
 from maintidoc.retrieval.figures import figures_reponse, sources_reponse
+from maintidoc.retrieval.vector_store import manuels_indexes
 from maintidoc.security.identite import Utilisateur, utilisateur_courant
 
 app = FastAPI(
@@ -52,6 +56,22 @@ class Reponse(BaseModel):
 class Sante(BaseModel):
     statut: Literal["ok", "degrade"]
     services: dict[str, bool]
+
+
+class DocumentImporte(BaseModel):
+    nom: str
+
+
+class PhotoImportee(BaseModel):
+    reference: str
+
+
+class DocumentsIndexes(BaseModel):
+    documents: list[str]
+
+
+class Message(BaseModel):
+    message: str
 
 
 async def verifier_services(client: httpx.AsyncClient) -> dict[str, bool]:
@@ -107,9 +127,50 @@ async def poser_question(demande: Question, utilisateur: Identite):
     }
 
 
+def enregistrer(fichier: UploadFile, extensions: set[str], formats: str) -> Path:
+    nom = fichier.filename or ""
+    if Path(nom).suffix.lower() not in extensions:
+        raise HTTPException(status_code=422, detail=f"Formats acceptés : {formats}.")
+    # Lire un octet de plus que la limite suffit à refuser un fichier trop gros.
+    contenu = fichier.file.read(uploads.TAILLE_MAX + 1)
+    try:
+        return uploads.enregistrer_fichier(nom, contenu)
+    except ValueError as erreur:
+        raise HTTPException(status_code=422, detail=str(erreur)) from erreur
+
+
+@app.post("/documents", response_model=DocumentImporte, status_code=201)
+def importer_document(utilisateur: Identite, fichier: Annotated[UploadFile, File()]):
+    return {"nom": enregistrer(fichier, {".pdf"}, "PDF").name}
+
+
+@app.post("/photos", response_model=PhotoImportee, status_code=201)
+def importer_photo(utilisateur: Identite, fichier: Annotated[UploadFile, File()]):
+    chemin = enregistrer(fichier, uploads.EXTENSIONS_IMAGES, "PNG, JPEG et WebP")
+    return {"reference": chemin.name}
+
+
+@app.get("/documents", response_model=DocumentsIndexes)
+def lister_documents(utilisateur: Identite):
+    try:
+        return {"documents": manuels_indexes()}
+    except (ApiException, ValueError) as erreur:
+        raise HTTPException(
+            status_code=503, detail=f"Qdrant indisponible : {erreur}"
+        ) from erreur
+
+
+@app.post("/index", response_model=Message)
+async def indexer(utilisateur: Identite):
+    try:
+        return {"message": await indexer_manuels()}
+    except Exception as erreur:
+        raise HTTPException(status_code=502, detail=message_erreur(erreur)) from erreur
+
+
 def main():
     adresse = urlsplit(API_URL)
-    uvicorn.run(app, host=adresse.hostname or "127.0.0.1", port=adresse.port or 8000)
+    uvicorn.run(app, host=adresse.hostname or "127.0.0.1", port=adresse.port or 8010)
 
 
 if __name__ == "__main__":
