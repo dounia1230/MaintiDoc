@@ -195,3 +195,33 @@ def test_export_llamafactory_image_absente(tmp_path, monkeypatch):
         exports.exporter_llamafactory(
             [ex(AVEC_REPONSE, image="processed/figures/x.png")], tmp_path / "lf"
         )
+
+
+def test_export_essai_technique_prend_aussi_les_exemples_a_verifier(tmp_path):
+    exemples = [
+        ex("a" * 12),
+        ex("b" * 12, statut="a_verifier"),
+        ex("c" * 12, statut="rejete"),
+        ex("d" * 12, statut="a_verifier", negs=None),
+    ]
+    assert exports.exporter_reranker(exemples, tmp_path / "officiel")["train"] == 1
+    assert (
+        exports.exporter_reranker(exemples, tmp_path / "essai", essai_technique=True)[
+            "train"
+        ]
+        == 2
+    )
+
+
+def test_export_llamafactory_signale_un_essai_technique(tmp_path):
+    exemples = [ex(AVEC_REPONSE), ex("b" * 12, statut="a_verifier")]
+    officiel = exports.exporter_llamafactory(exemples, tmp_path / "officiel")
+    essai = exports.exporter_llamafactory(
+        exemples, tmp_path / "essai", essai_technique=True
+    )
+    assert (officiel["train"], essai["train"]) == (1, 2)
+    # Le script d'entraînement recopie cette provenance dans sa fiche.
+    provenance = json.loads((tmp_path / "essai" / "export.json").read_text("utf-8"))
+    assert provenance["essai_technique"] is True and provenance["train"] == 2
+    officielle = json.loads((tmp_path / "officiel" / "export.json").read_text("utf-8"))
+    assert officielle["essai_technique"] is False

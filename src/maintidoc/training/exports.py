@@ -1,4 +1,8 @@
-"""Exports du jeu vérifié : reranker (query, pos, neg) et LLaMA-Factory (Qwen2.5-VL)."""
+"""Exports du jeu vérifié : reranker (query, pos, neg) et LLaMA-Factory (Qwen2.5-VL).
+
+Un export d'essai technique prend aussi les exemples à vérifier : il sert à tester les
+chaînes d'entraînement, jamais aux chiffres du rapport.
+"""
 
 import hashlib
 import json
@@ -59,14 +63,17 @@ def verifier_negatifs(exemples: list[dict]) -> None:
         )
 
 
-def _exportables(exemples: list[dict]) -> list[dict]:
+def _exportables(exemples: list[dict], essai_technique: bool = False) -> list[dict]:
     verifier_negatifs(exemples)
-    return [e for e in exemples if e["statut"] == "valide" and e["negatifs"]]
+    statuts = {"valide", "a_verifier"} if essai_technique else {"valide"}
+    return [e for e in exemples if e["statut"] in statuts and e["negatifs"]]
 
 
-def exporter_reranker(exemples: list[dict], dossier: Path) -> dict[str, int]:
+def exporter_reranker(
+    exemples: list[dict], dossier: Path, essai_technique: bool = False
+) -> dict[str, int]:
     """Écrit {partie}.jsonl : une ligne {"query", "pos", "neg"} par exemple validé."""
-    retenus = _exportables(exemples)
+    retenus = _exportables(exemples, essai_technique)
     dossier.mkdir(parents=True, exist_ok=True)
     comptes = {}
     for partie in PARTIES:
@@ -164,9 +171,11 @@ def _entree(exemple: dict, dossier: Path) -> tuple[dict, bool]:
     return entree, vide
 
 
-def exporter_llamafactory(exemples: list[dict], dossier: Path) -> dict[str, int]:
-    """Écrit maintidoc_{partie}.json, les images copiées et dataset_info.json."""
-    retenus = _exportables(exemples)
+def exporter_llamafactory(
+    exemples: list[dict], dossier: Path, essai_technique: bool = False
+) -> dict[str, int]:
+    """Écrit maintidoc_{partie}.json, les images copiées, dataset_info.json et export.json."""
+    retenus = _exportables(exemples, essai_technique)
     dossier.mkdir(parents=True, exist_ok=True)
     comptes = {"sans_reponse": 0}
     info = {}
@@ -192,4 +201,10 @@ def exporter_llamafactory(exemples: list[dict], dossier: Path) -> dict[str, int]
     (dossier / "dataset_info.json").write_text(
         json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8"
     )
-    return {partie: comptes[partie] for partie in (*PARTIES, "sans_reponse")}
+    bilan = {partie: comptes[partie] for partie in (*PARTIES, "sans_reponse")}
+    # Fichier à part : LLaMA-Factory lirait toute clé de dataset_info.json comme un jeu.
+    (dossier / "export.json").write_text(
+        json.dumps({"essai_technique": essai_technique, **bilan}, indent=1),
+        encoding="utf-8",
+    )
+    return bilan

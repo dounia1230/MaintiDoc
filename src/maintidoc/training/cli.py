@@ -58,7 +58,14 @@ def _analyseur() -> argparse.ArgumentParser:
     commandes.add_parser("negatifs", help="calcule les négatifs manquants")
     verifier = commandes.add_parser("verifier", help="vérification humaine")
     verifier.add_argument("--par", required=True, help="nom de la personne qui valide")
-    commandes.add_parser("exporter", help="exports reranker et LLaMA-Factory")
+    exporter = commandes.add_parser(
+        "exporter", help="exports reranker et LLaMA-Factory"
+    )
+    exporter.add_argument(
+        "--essai-technique",
+        action="store_true",
+        help="inclut les exemples à vérifier, dans data/datasets/essai-technique/",
+    )
     return analyseur
 
 
@@ -135,9 +142,12 @@ def _executer(arguments) -> None:
         )
     else:
         exemples = lire_exemples(chemin_exemples())
-        racine = config.dossier("datasets")
-        reranker = exports.exporter_reranker(exemples, racine / "reranker")
-        llamafactory = exports.exporter_llamafactory(exemples, racine / "llamafactory")
+        essai = arguments.essai_technique
+        racine = config.dossier("datasets") / ("essai-technique" if essai else "")
+        reranker = exports.exporter_reranker(exemples, racine / "reranker", essai)
+        llamafactory = exports.exporter_llamafactory(
+            exemples, racine / "llamafactory", essai
+        )
         print(f"Reranker : {reranker}")
         print(f"LLaMA-Factory : {llamafactory}")
 

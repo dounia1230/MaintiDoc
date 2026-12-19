@@ -76,6 +76,32 @@ def test_cli_exporter_refuse_si_negatifs_manquants(commande):
         cli.main(["exporter"])
 
 
+def test_cli_exporter_essai_technique_dans_un_dossier_a_part(commande):
+    exemple = {
+        "id": "e1",
+        "element": "e1",
+        "split": "train",
+        "statut": "a_verifier",
+        "langue": "fr",
+        "question": "Q ?",
+        "reponse": "R.",
+        "citation": {"fichier": "epson_guide.pdf", "page": 3},
+        "image": None,
+        "positif": {"texte": "P"},
+        "negatifs": [
+            {"texte": f"N{i}", "fichier": "epson_guide.pdf", "page": 9, "rang": 4 + i}
+            for i in range(7)
+        ],
+    }
+    dataset.ecrire_exemples(dataset.chemin_exemples(), [exemple])
+    cli.main(["exporter", "--essai-technique"])
+    essai = config.dossier("datasets") / "essai-technique"
+    assert (essai / "reranker" / "train.jsonl").read_text(encoding="utf-8")
+    assert (essai / "llamafactory" / "export.json").is_file()
+    # L'export officiel, réservé aux exemples vérifiés, n'est pas touché.
+    assert not (config.dossier("datasets") / "llamafactory").exists()
+
+
 def lever(erreur):
     def appel():
         raise erreur
