@@ -187,8 +187,10 @@ def test_vrai_transport_mcp_et_expiration_de_la_connexion(
     from streamlit.testing.v1 import AppTest
 
     import config
+    import stockage
 
     monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(stockage, "manuels_indexes", lambda: [])
 
     mcp = FastMCP("test-indexation", stateless_http=True, json_response=True)
 

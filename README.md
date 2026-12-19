@@ -152,7 +152,7 @@ flowchart TD
 
 | Couche du schéma | Présent dans le dépôt | Évolution prévue |
 | --- | --- | --- |
-| Clients | Streamlit pour les questions, photos et imports ; client terminal | Bot Telegram ou Discord, consultation de l'historique de maintenance et validation des tickets |
+| Clients | Streamlit pour les questions textuelles et l'import de manuels PDF ; client terminal avec recherche par photo | Bot Telegram ou Discord, consultation de l'historique de maintenance et validation des tickets |
 | API et sécurité | Validation locale des fichiers importés | FastAPI, authentification JWT/OAuth ou comptes locaux, rôles, permissions, comptes de messagerie associés et tokens d'approbation |
 | Ingestion | PyMuPDF/LlamaIndex, texte, tableaux, figures, pages et versions | OCR local pour les PDF scannés, métadonnées d'équipement et droits d'accès |
 | Orchestration | Routage LangGraph vers un agent documentaire ou de garantie | Gestion de conversation, planification, clarifications et interruption/reprise pour approbation humaine |
@@ -190,7 +190,7 @@ Le pipeline découpe le texte en passages d'environ 256 mots, avec un recouvreme
 
 Dans le prototype actuel, le VLM décrit les figures des manuels à partir de leurs pixels. Le texte, les tableaux et ces descriptions sont encodés avec **BGE-M3**, sans préfixes de requête. Cette version utilise ses embeddings denses ; la recherche lexicale BM25 est calculée séparément. Les figures reçoivent aussi des embeddings **CLIP**, dans un espace visuel distinct. La fusion RRF et le reranker du schéma cible ne sont pas encore implémentés.
 
-Lors d'une question, la recherche combine BM25 français et similarité BGE-M3. Si une photo est fournie, CLIP retrouve les figures visuellement proches. La photo de l'utilisateur n'est pas directement décrite par le VLM dans ce parcours. La génération s'appuie sur les passages et descriptions retrouvés ; l'interface affiche les références et jusqu'à deux figures ou aperçus de pages.
+Lors d'une question, la recherche combine BM25 français et similarité BGE-M3. Dans Streamlit, les questions sont textuelles et la réponse affiche les références et jusqu'à deux figures ou aperçus de pages des manuels. Depuis le terminal ou MCP, une photo facultative permet de retrouver des figures visuellement proches avec CLIP. La génération s'appuie sur les passages et descriptions retrouvés.
 
 ### Collections et versions
 
@@ -272,12 +272,12 @@ uv run streamlit run app.py
 
 Ouvrir **http://127.0.0.1:8503**. Le tableau de bord Qdrant est disponible sur http://127.0.0.1:6333/dashboard. Les ports MCP `24001` et Streamlit `8503` distinguent MAINTiDOC de l'application source.
 
-1. Importer un PDF dans la barre latérale, puis cliquer sur **Importer le fichier**.
-2. Cliquer sur **Indexer les PDF** et attendre la confirmation.
+1. Sélectionner un PDF dans la barre latérale.
+2. Cliquer sur **Indexer les PDF** pour enregistrer le PDF sélectionné et lancer l'indexation. Le bouton **Importer le fichier** permet de l'enregistrer pour l'indexer plus tard.
 3. Poser une question technique en précisant l'équipement.
-4. Pour une recherche par photo, importer une image puis la sélectionner avant la question.
+4. Consulter les figures ou aperçus des pages du manuel affichés avec la réponse, lorsqu'ils sont disponibles.
 
-Les fichiers acceptés sont PDF, PNG, JPEG et WebP, jusqu'à 50 Mo. Les manuels peuvent aussi être placés dans `data/manuels/` et les photos dans `data/photos/`. Ces données restent locales et sont exclues de Git.
+Streamlit accepte les manuels PDF jusqu'à 50 Mo. Les manuels peuvent aussi être placés dans `data/manuels/`. Ces données restent locales et sont exclues de Git.
 
 L'indexation extrait texte, tableaux et figures, décrit les figures avec le VLM, puis calcule BGE-M3 et CLIP dans deux collections Qdrant distinctes. Les descriptions visuelles sont mises en cache. La première ingestion d'un long manuel peut prendre du temps. Une nouvelle version n'est publiée qu'après la réussite des deux index ; un échec de calcul conserve la version précédente.
 
@@ -285,7 +285,6 @@ Exemples de questions, selon les documents importés :
 
 - « Comment retirer un bourrage papier sur mon Epson ET-2850 ? Cite les pages utilisées. »
 - « Quelle capacité de chargement figure dans le tableau du manuel ? »
-- « Retrouve les figures proches de cette photo. »
 - « Mon appareil PX200-0042 est-il sous garantie ? »
 
 Chaque question est indépendante. Le registre de garantie est fictif et consulté en lecture seule. Les images affichées proviennent des manuels ; une ressemblance visuelle ne suffit pas à établir un diagnostic.

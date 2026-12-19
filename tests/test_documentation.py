@@ -136,6 +136,22 @@ def test_extraction_llamaindex_texte_image_et_tableau(bases, documents_test):
     assert (ingestion.DATA / figure.metadata["image"]).is_file()
 
 
+def test_extraction_ignore_un_bloc_image_vide(bases, documents_test, monkeypatch):
+    manuel, _ = documents_test
+    get_text_original = pymupdf.Page.get_text
+
+    def get_text_avec_image_vide(page, option="text", *args, **kwargs):
+        resultat = get_text_original(page, option, *args, **kwargs)
+        if option == "dict":
+            resultat["blocks"].append({"type": 1, "bbox": (0, 0, 0, 0), "image": b""})
+        return resultat
+
+    monkeypatch.setattr(pymupdf.Page, "get_text", get_text_avec_image_vide)
+    documents = ingestion.extraire_pdf(manuel)
+    assert sum(n.metadata["type"] == "figure" for n in documents) == 1
+    assert any(n.metadata["type"] == "texte" for n in documents)
+
+
 def test_ingestion_indexe_les_descriptions_et_les_pixels(bases, documents_test):
     textes, images, etat, pixels = bases
     resultat = ingestion.main()
