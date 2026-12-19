@@ -225,14 +225,21 @@ async def enregistrer_ticket(etat: Etat) -> dict:
             brouillon["description"],
             etat["jeton"],
         )
+        if ticket.get("deja_cree"):
+            message = f"Le ticket {ticket['id']} a déjà été créé pour ce brouillon."
+        else:
+            message = (
+                f"Ticket {ticket['id']} créé pour {ticket['equipement']} : "
+                f"« {ticket['titre']} »."
+            )
     except RuntimeError as erreur:
         # Le fil revient en attente : un nouveau clic réessaie avec le même brouillon.
         return {"erreur": str(erreur)}
-    if ticket.get("deja_cree"):
-        message = f"Le ticket {ticket['id']} a déjà été créé pour ce brouillon."
-    else:
-        message = (
-            f"Ticket {ticket['id']} créé pour {ticket['equipement']} : "
-            f"« {ticket['titre']} »."
-        )
+    except Exception as erreur:
+        # Toute autre panne ramène aussi le fil en attente : un fil interrompu serait
+        # pris pour une approbation aboutie. Le serveur reste idempotent par brouillon.
+        return {
+            "erreur": "Réponse inattendue du serveur de maintenance : "
+            f"{type(erreur).__name__} {erreur}. Réessayez."
+        }
     return {"ticket": ticket, "reponse": message, "erreur": None}

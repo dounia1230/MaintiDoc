@@ -372,3 +372,16 @@ def test_enregistrer_ticket_succes_echec_et_deja_cree(faux):
     faux(client=FauxClient(creation=echec))
     sortie = run(maintenance.enregistrer_ticket(etat))
     assert sortie == {"erreur": str(echec)}
+
+
+@pytest.mark.parametrize(
+    "creation", [ValueError("Expecting value: line 1 column 1"), {}]
+)
+def test_reponse_inattendue_a_la_creation_garde_le_brouillon(faux, creation):
+    # Toute panne de la création ramène le fil en attente, avec l'erreur affichée :
+    # jamais un fil interrompu que l'API prendrait pour une approbation aboutie.
+    etat = {"utilisateur": TECH, "brouillon": brouillon_pret(), "jeton": "J"}
+    faux(client=FauxClient(creation=creation))
+    sortie = run(maintenance.enregistrer_ticket(etat))
+    assert set(sortie) == {"erreur"}
+    assert sortie["erreur"].startswith("Réponse inattendue du serveur de maintenance")

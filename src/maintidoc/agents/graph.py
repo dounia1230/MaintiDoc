@@ -175,6 +175,10 @@ async def etat_conversation(conversation_id: str) -> dict | None:
     if not valeurs:
         return None
     en_attente = bool(instantane.interrupts)
+    if not en_attente and instantane.next:
+        # Parcours interrompu par une panne, ni en attente ni terminé : le brouillon
+        # ne peut plus être approuvé, il faut reposer la question.
+        return None
     return {
         "utilisateur": valeurs.get("utilisateur"),
         "brouillon": valeurs.get("brouillon"),

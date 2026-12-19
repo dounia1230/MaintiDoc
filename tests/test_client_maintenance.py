@@ -2,7 +2,9 @@
 
 import asyncio
 import shutil
+from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -67,4 +69,27 @@ def test_serveur_injoignable(monkeypatch, secret):
 def test_secret_absent_cote_client(monkeypatch):
     monkeypatch.delenv("MAINTIDOC_SECRET", raising=False)
     with pytest.raises(RuntimeError, match="MAINTIDOC_SECRET"):
+        asyncio.run(client.historique("tech.casa", "IMP-CASA-01"))
+
+
+def test_reponse_illisible_du_serveur(monkeypatch, secret):
+    class Session:
+        async def call_tool(self, outil, arguments):
+            bloc = SimpleNamespace(type="text", text="pas du JSON")
+            return SimpleNamespace(
+                content=[bloc], isError=False, structuredContent=None
+            )
+
+    class ClientSimule:
+        def __init__(self, configuration):
+            pass
+
+        @asynccontextmanager
+        async def session(self, nom):
+            yield Session()
+
+    monkeypatch.setattr(client, "MultiServerMCPClient", ClientSimule)
+    with pytest.raises(
+        RuntimeError, match="Réponse illisible du serveur de maintenance"
+    ):
         asyncio.run(client.historique("tech.casa", "IMP-CASA-01"))

@@ -109,7 +109,14 @@ async def appeler_maintenance(identifiant: str, outil: str, arguments: dict) -> 
     texte = "\n".join(bloc.text for bloc in resultat.content if bloc.type == "text")
     if resultat.isError:
         raise RuntimeError(PREFIXE_ERREUR_OUTIL.sub("", texte))
-    return json.loads(texte) if texte else dict(resultat.structuredContent or {})
+    if not texte:
+        return dict(resultat.structuredContent or {})
+    try:
+        return json.loads(texte)
+    except ValueError as erreur:
+        raise RuntimeError(
+            f"Réponse illisible du serveur de maintenance pour {outil}."
+        ) from erreur
 
 
 async def historique(identifiant: str, equipement: str) -> dict:

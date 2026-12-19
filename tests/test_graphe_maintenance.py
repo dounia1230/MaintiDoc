@@ -226,3 +226,20 @@ def test_sans_identifiant_le_modele_route(simule):
 
 def test_conversation_inconnue(simule):
     assert run(graph.etat_conversation("inconnue")) is None
+
+
+def test_fil_interrompu_par_une_panne_n_est_pas_termine(simule, monkeypatch):
+    async def panne(etat):
+        raise KeyError("ticket")
+
+    monkeypatch.setattr(maintenance, "enregistrer_ticket", panne)
+    r = run(graph.interroger(QUESTION, utilisateur=TECH))
+    with pytest.raises(KeyError):
+        run(
+            graph.reprendre(
+                r["conversation_id"], {"decision": "approuver", "jeton": "J"}
+            )
+        )
+    # Ni en attente ni terminé : l'API répondra « reposez la question » au lieu
+    # d'annoncer une approbation aboutie sans ticket.
+    assert run(graph.etat_conversation(r["conversation_id"])) is None
