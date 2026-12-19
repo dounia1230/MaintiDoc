@@ -134,3 +134,33 @@ def test_completer_negatifs_ne_traite_que_les_manquants(monkeypatch):
     assert total == 1 and sauvegardes == [1] and journal == []
     assert a_faire["positif"]["score_base"] == 0.9 and len(a_faire["negatifs"]) == 5
     assert fait["negatifs"] == []
+
+
+def test_un_exemple_train_ne_prend_pas_de_negatif_sur_une_page_val_ou_test(
+    monkeypatch,
+):
+    p_train = next(
+        p for p in range(1, 60) if dataset.partie("epson_guide.pdf", p) == "train"
+    )
+    p_autre = next(
+        p for p in range(1, 60) if dataset.partie("epson_guide.pdf", p) != "train"
+    )
+    positif = doc("Positif", p_train)
+    pages_train = [
+        p for p in range(60, 200) if dataset.partie("epson_guide.pdf", p) == "train"
+    ][:5]
+    classes = [positif] + [doc(f"T{p}", p) for p in pages_train[:3]]
+    classes += [doc("Page d'une autre partie", p_autre)] + [
+        doc(f"T{p}", p) for p in pages_train[3:]
+    ]
+    parties = {
+        ("epson_guide.pdf", p): dataset.partie("epson_guide.pdf", p)
+        for p in [p_train, p_autre, *pages_train]
+    }
+    monkeypatch.setattr(
+        negatifs, "noter", lambda q, textes: [0.9] + [0.1] * (len(textes) - 1)
+    )
+    _, negs, _ = negatifs.filtrer_negatifs(
+        exemple_pour(positif, split="train"), classes, parties=parties
+    )
+    assert [n["page"] for n in negs] == pages_train[3:]

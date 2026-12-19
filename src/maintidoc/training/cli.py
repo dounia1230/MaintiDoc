@@ -1,8 +1,11 @@
 """Commande maintidoc-dataset : générer, compléter, vérifier et exporter le jeu d'adaptation."""
 
 import argparse
+from contextlib import contextmanager
+from pathlib import Path
 
 import httpx
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from maintidoc import config
 from maintidoc.retrieval.vector_store import base_documentaire, etat_index
@@ -21,6 +24,9 @@ from maintidoc.training.negatifs import (
     preparer_corpus,
 )
 
+# Erreurs de connexion d'Ollama (httpx pour le chat, ConnectionError pour les
+# embeddings) et de Qdrant : le travail enregistré reste valable.
+SERVICE_INJOIGNABLE = (httpx.TransportError, ConnectionError, ResponseHandlingException)
 REPRISE = (
     ". Le travail déjà enregistré est conservé ; "
     "relancez la même commande pour reprendre."
@@ -43,12 +49,39 @@ def _analyseur() -> argparse.ArgumentParser:
         required=True,
         help="motif de nom de fichier, par exemple « epson* » (répétable)",
     )
-    generer.add_argument("--elements", type=int, default=200, help="éléments du lot")
+    generer.add_argument(
+        "--elements",
+        type=int,
+        default=200,
+        help="nombre d'éléments visé pour cette famille et ces sources",
+    )
     commandes.add_parser("negatifs", help="calcule les négatifs manquants")
     verifier = commandes.add_parser("verifier", help="vérification humaine")
     verifier.add_argument("--par", required=True, help="nom de la personne qui valide")
     commandes.add_parser("exporter", help="exports reranker et LLaMA-Factory")
     return analyseur
+
+
+def chemin_verrou() -> Path:
+    return chemin_exemples().with_name("exemples.verrou")
+
+
+@contextmanager
+def _verrou():
+    """Une seule commande écrit exemples.jsonl à la fois : sinon la dernière écrase l'autre."""
+    chemin = chemin_verrou()
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        chemin.open("x").close()
+    except FileExistsError:
+        raise ValueError(
+            "Une commande maintidoc-dataset est déjà en cours sur ce jeu "
+            f"({chemin}). Attendez sa fin ; si aucune ne tourne, supprimez ce fichier."
+        ) from None
+    try:
+        yield
+    finally:
+        chemin.unlink(missing_ok=True)
 
 
 def _lire_index():
@@ -112,11 +145,18 @@ def _executer(arguments) -> None:
 def main(argv: list[str] | None = None) -> None:
     arguments = _analyseur().parse_args(argv)
     try:
-        _executer(arguments)
-    except httpx.ConnectError as erreur:
+        if arguments.commande == "exporter":
+            # Lecture seule : les écritures atomiques gardent le fichier cohérent.
+            _executer(arguments)
+        else:
+            with _verrou():
+                _executer(arguments)
+    except SERVICE_INJOIGNABLE as erreur:
         raise SystemExit(
             f"Ollama ou Qdrant injoignable : {erreur}{REPRISE}"
         ) from erreur
+    except KeyboardInterrupt:
+        raise SystemExit(f"Interrompu{REPRISE}") from None
     except (ValueError, RuntimeError) as erreur:
         raise SystemExit(str(erreur)) from erreur
 

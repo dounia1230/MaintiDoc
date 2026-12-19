@@ -88,8 +88,10 @@ def exporter_reranker(exemples: list[dict], dossier: Path) -> dict[str, int]:
     return comptes
 
 
-def _extrait(n: int, fichier: str, page: int, texte: str) -> str:
-    return f"[{n}] ({fichier}, p. {page})\n{texte}"
+def _extrait(n: int, fichier: str, page: int, texte: str, figure=None) -> str:
+    # Comme dans le RAG : le modèle ne peut citer que le chemin qu'il a lu.
+    reference = f"{fichier}, p. {page}" + (f", figure {figure}" if figure else "")
+    return f"[{n}] ({reference})\n{texte}"
 
 
 def _copier_image(exemple: dict, dossier: Path) -> str:
@@ -123,7 +125,12 @@ def _entree(exemple: dict, dossier: Path) -> tuple[dict, bool]:
     else:
         citation = exemple["citation"]
         morceaux = [
-            (citation["fichier"], citation["page"], exemple["positif"]["texte"])
+            (
+                citation["fichier"],
+                citation["page"],
+                exemple["positif"]["texte"],
+                exemple["image"],
+            )
         ] + [
             (n["fichier"], n["page"], n["texte"]) for n in negatifs[:NEGATIFS_CONTEXTE]
         ]

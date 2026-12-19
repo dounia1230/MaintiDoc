@@ -18,7 +18,7 @@ from maintidoc.embeddings.text_encoder import embeddings
 from maintidoc.retrieval.fusion import fusion_rrf
 from maintidoc.retrieval.reranker import noter
 from maintidoc.retrieval.retriever import mots, scores_bm25
-from maintidoc.training.dataset import cle_element
+from maintidoc.training.dataset import cle_element, parties_par_page
 
 NOMBRE_CANDIDATS = 20
 RANG_MIN = 4
@@ -32,6 +32,7 @@ class Corpus:
     termes: list[Counter]
     titres: list[set[str]]
     groupes: dict[str, str] = field(default_factory=dict)
+    parties: dict[tuple[str, int], str] = field(default_factory=dict)
 
 
 def preparer_corpus(
@@ -45,6 +46,7 @@ def preparer_corpus(
             set(mots("\n".join(e.page_content.splitlines()[:5]))) for e in elements
         ],
         groupes=groupes or {},
+        parties=parties_par_page(elements, groupes or {}),
     )
 
 
@@ -73,10 +75,13 @@ def candidats(
 
 
 def filtrer_negatifs(
-    exemple: dict, classes: list[Document], groupes: dict[str, str] | None = None
+    exemple: dict,
+    classes: list[Document],
+    groupes: dict[str, str] | None = None,
+    parties: dict[tuple[str, int], str] | None = None,
 ) -> tuple[float, list[dict], list[dict]]:
     """Score du positif, négatifs gardés et candidats écartés (pour le journal)."""
-    groupes = groupes or {}
+    groupes, parties = groupes or {}, parties or {}
     citation = exemple["citation"]
     ecartes, restants = [], []
 
@@ -102,6 +107,10 @@ def filtrer_negatifs(
             citation["fichier"],
             citation["page"],
         ):
+            continue
+        # Un passage de val ou de test ne doit pas apparaître dans train.jsonl.
+        page = (document.metadata["source"], document.metadata["page"])
+        if exemple.get("split") == "train" and parties.get(page, "train") != "train":
             continue
         if groupes.get(cle, cle) == exemple["groupe"]:
             ecartes.append(ecarte(document, None, None, None, "quasi_doublon"))
@@ -147,7 +156,9 @@ def completer_negatifs(
     a_faire = [e for e in exemples if e["negatifs"] is None]
     for numero, exemple in enumerate(a_faire, start=1):
         classes = candidats(exemple["question"], corpus, base)
-        score, negatifs, ecartes = filtrer_negatifs(exemple, classes, corpus.groupes)
+        score, negatifs, ecartes = filtrer_negatifs(
+            exemple, classes, corpus.groupes, corpus.parties
+        )
         exemple["positif"]["score_base"] = score
         exemple["negatifs"] = negatifs
         if ecartes:

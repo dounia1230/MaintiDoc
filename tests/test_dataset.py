@@ -262,3 +262,45 @@ def test_generer_lot_conserve_le_travail_si_ollama_tombe(monkeypatch, donnees):
             suivi=lambda m: None,
         )
     assert len(dataset.lire_exemples(dataset.chemin_exemples())) == 3
+
+
+def test_relancer_le_meme_lot_reprend_sans_depasser_l_objectif(monkeypatch, donnees):
+    elements = [element(f"sujet{i} " * 40, page=3 + i) for i in range(4)]
+    lot = dict(famille="imprimante", motifs=["epson*"], nombre=2, version="v1")
+    simuler_modele(monkeypatch, [BONNES, httpx.ConnectError("refus")])
+    with pytest.raises(httpx.ConnectError):
+        dataset.generer_lot(
+            elements, vecteurs_distincts(4), suivi=lambda m: None, **lot
+        )
+    simuler_modele(monkeypatch, [BONNES, BONNES, BONNES])
+    bilan = dataset.generer_lot(
+        elements, vecteurs_distincts(4), suivi=lambda m: None, **lot
+    )
+    exemples = dataset.lire_exemples(dataset.chemin_exemples())
+    assert bilan["elements"] == 1
+    assert len({e["element"] for e in exemples}) == 2
+
+
+def test_objectif_compte_seulement_la_famille_et_les_sources(monkeypatch, donnees):
+    pompe = element("roue de la pompe " * 10, page=2, source="ksb_notice.pdf")
+    epson = element("réservoir encre noire " * 10, page=4)
+    simuler_modele(monkeypatch, [BONNES, BONNES])
+    dataset.generer_lot(
+        [pompe, epson],
+        vecteurs_distincts(2),
+        "pompe",
+        ["ksb*"],
+        1,
+        "v1",
+        lambda m: None,
+    )
+    bilan = dataset.generer_lot(
+        [pompe, epson],
+        vecteurs_distincts(2),
+        "imprimante",
+        ["epson*"],
+        1,
+        "v1",
+        lambda m: None,
+    )
+    assert bilan["elements"] == 1

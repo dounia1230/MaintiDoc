@@ -357,7 +357,17 @@ def generer_lot(
         suivi(f"{modifiees} exemples changent de partie (quasi-doublons).")
 
     deja = {exemple["element"] for exemple in exemples}
-    choisis = selectionner(elements, motifs, nombre, deja, groupes)
+    # Le nombre est un objectif : relancer la même commande reprend le lot.
+    motifs_min = [motif.lower() for motif in motifs]
+    existants = {
+        e["element"]
+        for e in exemples
+        if e["famille"] == famille
+        and any(fnmatch(e["citation"]["fichier"].lower(), m) for m in motifs_min)
+    }
+    choisis = selectionner(
+        elements, motifs, max(0, nombre - len(existants)), deja, groupes
+    )
     bilan = {
         "elements": len(choisis),
         "exemples": 0,

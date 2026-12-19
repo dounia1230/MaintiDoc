@@ -115,7 +115,10 @@ def test_export_llamafactory_messages_images_et_reponse_structuree(
     assert (
         sum(ligne.startswith("[") for ligne in utilisateur["content"].splitlines()) == 3
     )
-    assert "(epson_guide.pdf, p. 4)" in utilisateur["content"]
+    assert (
+        "(epson_guide.pdf, p. 4, figure processed/figures/m/p.png)\n"
+        in (utilisateur["content"])
+    )
     assert json.loads(assistant["content"]) == {
         "reponse": "À droite.",
         "sources": [
@@ -182,6 +185,7 @@ def test_export_llamafactory_texte_sans_image_et_deterministe(tmp_path):
     premier = exporter()
     (entree,) = json.loads(premier)
     assert entree["images"] == [] and "<image>" not in entree["messages"][1]["content"]
+    assert "(epson_guide.pdf, p. 4)\n" in entree["messages"][1]["content"]
     assert exporter() == premier
 
 

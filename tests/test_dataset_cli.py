@@ -2,6 +2,7 @@
 
 import httpx
 import pytest
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from aides_dataset import (
     BONNES,
@@ -73,3 +74,43 @@ def test_cli_exporter_refuse_si_negatifs_manquants(commande):
     )
     with pytest.raises(SystemExit, match="maintidoc-dataset negatifs"):
         cli.main(["exporter"])
+
+
+def lever(erreur):
+    def appel():
+        raise erreur
+
+    return appel
+
+
+@pytest.mark.parametrize(
+    "erreur",
+    [
+        httpx.ReadTimeout("lent"),
+        httpx.RemoteProtocolError("coupé"),
+        ConnectionError("refus de l'embedding Ollama"),
+        ResponseHandlingException(ConnectionError("refus")),
+        KeyboardInterrupt(),
+    ],
+)
+def test_cli_service_qui_tombe_message_de_reprise(commande, erreur):
+    commande.setattr(cli, "etat_index", lever(erreur))
+    with pytest.raises(SystemExit, match="relancez la même commande"):
+        cli.main(["generer", "--famille", "imprimante", "--source", "epson*"])
+
+
+def test_cli_refuse_un_second_lancement_simultane(commande):
+    verrou = cli.chemin_verrou()
+    verrou.parent.mkdir(parents=True, exist_ok=True)
+    verrou.write_text("", encoding="utf-8")
+    with pytest.raises(SystemExit, match="déjà en cours"):
+        cli.main(["verifier", "--par", "Dounia"])
+    assert verrou.exists()
+
+
+def test_cli_libere_le_verrou_meme_apres_une_erreur(commande):
+    commande.setattr(cli, "etat_index", lambda: None)
+    with pytest.raises(SystemExit):
+        cli.main(["negatifs"])
+    assert not cli.chemin_verrou().exists()
+    cli.main(["exporter"])

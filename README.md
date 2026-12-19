@@ -361,7 +361,7 @@ uv run maintidoc-dataset negatifs                                         # apr�
 uv run maintidoc-dataset exporter                                         # exports reranker et LLaMA-Factory
 ```
 
-`generer` lit l'index actif dans Qdrant et interroge Ollama. Le reranker de base `BAAI/bge-reranker-v2-m3` est téléchargé depuis Hugging Face au premier calcul de négatifs. `data/datasets/reranker/exemples.jsonl` est la source de vérité ; il est enregistré après chaque élément, et relancer une commande interrompue la reprend. Les candidats écartés comme faux négatifs sont journalisés dans `ecartes.jsonl`. Seuls les exemples validés sont exportés. Rien de `data/datasets/` n'est versionné.
+`generer` lit l'index actif dans Qdrant et interroge Ollama. Le reranker de base `BAAI/bge-reranker-v2-m3` est téléchargé depuis Hugging Face au premier calcul de négatifs. `data/datasets/reranker/exemples.jsonl` est la source de vérité ; il est enregistré après chaque élément. `--elements` (200 par défaut) est le nombre d'éléments visé pour la famille et les sources : relancer la même commande après une interruption complète le lot, puis calcule les négatifs manquants. Une seule commande à la fois modifie le jeu (fichier `exemples.verrou`) ; `exporter` peut tourner pendant les autres. Les candidats écartés comme faux négatifs sont journalisés dans `ecartes.jsonl`. Seuls les exemples validés sont exportés. Rien de `data/datasets/` n'est versionné.
 
 ## Vérification et dépannage
 
