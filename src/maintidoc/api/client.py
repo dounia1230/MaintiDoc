@@ -1,6 +1,9 @@
-"""Client HTTP de l'API MAINTiDOC, partagé par Streamlit et les futurs bots."""
+"""Client HTTP de l'API MAINTiDOC, partagé par Streamlit et les futurs bots.
+
+Chaque appel porte la clé d'accès du compte connecté (Authorization: Bearer)."""
 
 import base64
+from urllib.parse import quote
 
 import httpx
 
@@ -30,10 +33,19 @@ def _detail(reponse: httpx.Response) -> str:
     return str(detail or f"Erreur HTTP {reponse.status_code}")
 
 
-def _appeler(methode: str, route: str, timeout: float, **options) -> dict:
+def _entetes(cle: str) -> dict[str, str]:
+    # Une clé émise par maintidoc-comptes est en ASCII imprimable : un autre
+    # caractère vient d'une faute de saisie et ferait échouer l'en-tête HTTP.
+    if not cle or not (cle.isascii() and cle.isprintable()):
+        raise ErreurAPI("Clé d'accès invalide.")
+    return {"Authorization": f"Bearer {cle}"}
+
+
+def _appeler(methode: str, route: str, timeout: float, cle: str, **options) -> dict:
+    entetes = _entetes(cle)
     try:
         with _client(timeout) as client:
-            reponse = client.request(methode, route, **options)
+            reponse = client.request(methode, route, headers=entetes, **options)
     except httpx.ConnectError as erreur:
         raise ErreurAPI(
             f"API injoignable à {API_URL}. Démarrez-la avec : uv run maintidoc-api"
@@ -47,32 +59,54 @@ def _appeler(methode: str, route: str, timeout: float, **options) -> dict:
     return reponse.json()
 
 
-def poser_question(question: str, photo_reference: str = "") -> dict:
-    corps = _appeler(
-        "POST",
-        "/questions",
-        600,
-        json={"question": question, "photo_reference": photo_reference},
-    )
+def _decoder_figures(corps: dict) -> dict:
     corps["figures"] = [
         {
             "legende": figure["legende"],
             "contenu": base64.b64decode(figure["contenu_base64"]),
         }
-        for figure in corps["figures"]
+        for figure in corps.get("figures", [])
     ]
     return corps
 
 
-def importer_document(nom: str, contenu: bytes) -> str:
+def moi(*, cle: str) -> dict:
+    """Compte associé à la clé : identifiant, rôle et sites."""
+    return _appeler("GET", "/moi", 30, cle)
+
+
+def poser_question(question: str, photo_reference: str = "", *, cle: str) -> dict:
+    corps = _appeler(
+        "POST",
+        "/questions",
+        600,
+        cle,
+        json={"question": question, "photo_reference": photo_reference},
+    )
+    return _decoder_figures(corps)
+
+
+def approuver(conversation_id: str, decision: str, empreinte: str, *, cle: str) -> dict:
+    """Approuver ou annuler le brouillon affiché, désigné par son empreinte."""
+    corps = _appeler(
+        "POST",
+        f"/conversations/{quote(conversation_id, safe='')}/approbation",
+        120,
+        cle,
+        json={"decision": decision, "empreinte": empreinte},
+    )
+    return _decoder_figures(corps)
+
+
+def importer_document(nom: str, contenu: bytes, *, cle: str) -> str:
     fichier = {"fichier": (nom, contenu, "application/pdf")}
-    return _appeler("POST", "/documents", 30, files=fichier)["nom"]
+    return _appeler("POST", "/documents", 30, cle, files=fichier)["nom"]
 
 
-def indexer() -> str:
+def indexer(*, cle: str) -> str:
     # L'indexation peut durer 30 minutes côté MCP ; l'API attend son résultat.
-    return _appeler("POST", "/index", 1860)["message"]
+    return _appeler("POST", "/index", 1860, cle)["message"]
 
 
-def documents_indexes() -> list[str]:
-    return _appeler("GET", "/documents", 30)["documents"]
+def documents_indexes(*, cle: str) -> list[str]:
+    return _appeler("GET", "/documents", 30, cle)["documents"]

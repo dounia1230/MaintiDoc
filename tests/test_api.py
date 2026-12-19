@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import json
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -240,18 +241,74 @@ def test_client_api_de_bout_en_bout(api, monkeypatch):
         "_client",
         lambda timeout: TestClient(api_main.app, base_url=config.API_URL),
     )
-    reponse = api_client.poser_question("Que signifie E02 ?")
+    reponse = api_client.poser_question("Que signifie E02 ?", cle="cle-test")
     assert reponse["parcours"] == PARCOURS
     assert reponse["figures"][0]["legende"] == (
         "manuel.pdf, page 2 — figure : processed/figures/voyant.png"
     )
     assert reponse["figures"][0]["contenu"].startswith(b"\x89PNG")
-    nom = api_client.importer_document("manuel.pdf", pdf_valide())
+    nom = api_client.importer_document("manuel.pdf", pdf_valide(), cle="cle-test")
     assert (config.dossier("documents") / nom).is_file()
     with pytest.raises(api_client.ErreurAPI, match="absente de data/images"):
-        api_client.poser_question("E02 ?", "absente")
+        api_client.poser_question("E02 ?", "absente", cle="cle-test")
     with pytest.raises(api_client.ErreurAPI, match="at least 1 character"):
-        api_client.poser_question("   ")
+        api_client.poser_question("   ", cle="cle-test")
+
+
+def client_simule(monkeypatch, repondre):
+    requetes = []
+
+    def traiter(requete):
+        requetes.append(requete)
+        return repondre(requete)
+
+    monkeypatch.setattr(
+        api_client,
+        "_client",
+        lambda timeout: httpx.Client(
+            base_url="http://api.test", transport=httpx.MockTransport(traiter)
+        ),
+    )
+    return requetes
+
+
+def test_client_envoie_la_cle_du_compte(monkeypatch):
+    compte = {"identifiant": "tech.casa", "role": "technicien", "sites": ["CASA"]}
+    requetes = client_simule(monkeypatch, lambda r: httpx.Response(200, json=compte))
+    assert api_client.moi(cle="cle-abc") == compte
+    assert requetes[0].url.path == "/moi"
+    assert requetes[0].headers["authorization"] == "Bearer cle-abc"
+
+
+def test_client_approuve_et_decode_les_figures(monkeypatch):
+    png = png_valide()
+    corps = {
+        "conversation_id": "c1",
+        "statut": "terminee",
+        "reponse": "Ticket T-0004 créé.",
+        "figures": [
+            {"legende": "figure", "contenu_base64": base64.b64encode(png).decode()}
+        ],
+    }
+    requetes = client_simule(monkeypatch, lambda r: httpx.Response(200, json=corps))
+    resultat = api_client.approuver("c1", "approuver", "e" * 64, cle="cle-abc")
+    assert resultat["figures"][0]["contenu"] == png
+    requete = requetes[0]
+    assert requete.method == "POST"
+    assert requete.url.path == "/conversations/c1/approbation"
+    assert requete.headers["authorization"] == "Bearer cle-abc"
+    assert json.loads(requete.content) == {
+        "decision": "approuver",
+        "empreinte": "e" * 64,
+    }
+
+
+@pytest.mark.parametrize("cle", ["clé-accentuée", "cle\nretour", ""])
+def test_cle_mal_formee_refusee_sans_requete(monkeypatch, cle):
+    requetes = client_simule(monkeypatch, lambda r: httpx.Response(200, json={}))
+    with pytest.raises(api_client.ErreurAPI, match="Clé d'accès"):
+        api_client.moi(cle=cle)
+    assert requetes == []
 
 
 @pytest.mark.parametrize(
@@ -273,7 +330,7 @@ def test_api_injoignable_donne_la_commande_de_demarrage(
 
     monkeypatch.setattr(api_client, "_client", client)
     with pytest.raises(api_client.ErreurAPI, match=message):
-        api_client.documents_indexes()
+        api_client.documents_indexes(cle="cle-test")
 
 
 @pytest.mark.parametrize(

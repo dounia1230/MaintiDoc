@@ -1,5 +1,6 @@
 """Interface Streamlit locale : chaque question passe par l'API MAINTiDOC."""
 
+from datetime import datetime
 from io import BytesIO
 
 import streamlit as st
@@ -7,6 +8,83 @@ from PIL import Image
 
 from maintidoc.api import client as api
 from maintidoc.config import LONGUEUR_MAX_QUESTION
+
+SANS_COMPTE = (
+    "Connectez-vous avec votre clé d'accès dans la barre latérale. "
+    "Les comptes de démonstration se créent avec : uv run maintidoc-comptes init"
+)
+DECISIONS = {
+    "approuver": "Brouillon approuvé.",
+    "annuler": "Brouillon annulé.",
+}
+
+
+def heure_locale(instant: str) -> str:
+    return datetime.fromisoformat(instant).astimezone().strftime("%H:%M")
+
+
+def message_resultat(resultat: dict) -> dict:
+    """Message assistant tiré d'une réponse de l'API, brouillon éventuel compris."""
+    return {
+        "role": "assistant",
+        "content": resultat["reponse"],
+        "parcours": " → ".join(resultat["parcours"]),
+        "figures": resultat.get("figures", []),
+        "conversation_id": resultat.get("conversation_id"),
+        "brouillon": resultat.get("brouillon")
+        if resultat.get("statut") == "approbation_requise"
+        else None,
+        "decision": None,
+        "erreur_creation": resultat.get("erreur"),
+    }
+
+
+def decider(message: dict, decision: str):
+    """Transmettre la décision du technicien ; les boutons restent si elle échoue."""
+    brouillon = message["brouillon"]
+    with st.spinner("Transmission de la décision…"):
+        try:
+            resultat = api.approuver(
+                message["conversation_id"],
+                decision,
+                brouillon["empreinte"],
+                cle=st.session_state["cle"],
+            )
+        except api.ErreurAPI as erreur:
+            st.error(erreur.message)
+            return
+    if resultat["statut"] == "terminee":
+        message["decision"] = decision
+        message["erreur_creation"] = None
+        st.session_state.messages.append(message_resultat(resultat))
+    else:
+        # Échec de création : même brouillon, erreur affichée, boutons conservés.
+        message["erreur_creation"] = resultat.get("erreur")
+    st.rerun()
+
+
+def afficher_brouillon(message: dict):
+    brouillon = message["brouillon"]
+    with st.container(border=True):
+        st.subheader(f"Brouillon de ticket — {brouillon['equipement']}")
+        # Le contenu approuvé s'affiche tel quel : aucune mise en forme ne doit
+        # en masquer une partie.
+        st.markdown("**Titre** :")
+        st.text(brouillon["titre"])
+        st.markdown("**Description** :")
+        st.text(brouillon["description"])
+        st.caption(f"Expire à {heure_locale(brouillon['expire_le'])}")
+        if message.get("decision"):
+            st.caption(DECISIONS[message["decision"]])
+            return
+        if message.get("erreur_creation"):
+            st.error(message["erreur_creation"])
+        approuver, annuler = st.columns(2)
+        cle = message["conversation_id"]
+        if approuver.button("Approuver", key=f"approuver_{cle}", type="primary"):
+            decider(message, "approuver")
+        if annuler.button("Annuler", key=f"annuler_{cle}"):
+            decider(message, "annuler")
 
 
 def afficher_message(message):
@@ -27,16 +105,41 @@ def afficher_message(message):
                 width=largeur,
                 output_format="PNG",
             )
+        if message.get("brouillon"):
+            afficher_brouillon(message)
         if message.get("parcours"):
             st.caption(message["parcours"])
 
 
-def main():
-    st.set_page_config(page_title="MAINTiDOC", page_icon="🔧", layout="centered")
-    st.session_state.setdefault("messages", [])
+def barre_compte():
+    st.header("Compte")
+    compte = st.session_state.get("compte")
+    if compte is None:
+        saisie = st.text_input("Clé d'accès", type="password", key="saisie_cle")
+        if st.button("Se connecter", key="connexion"):
+            cle = saisie.strip()
+            try:
+                compte = api.moi(cle=cle)
+            except api.ErreurAPI as erreur:
+                st.error(erreur.message)
+            else:
+                st.session_state["cle"] = cle
+                st.session_state["compte"] = compte
+                st.session_state.messages = []
+                st.rerun()
+        return
+    sites = ", ".join(compte["sites"])
+    st.caption(f"Connecté : {compte['identifiant']} ({compte['role']}, {sites})")
+    if st.button("Se déconnecter", key="deconnexion"):
+        for nom in ("cle", "compte"):
+            st.session_state.pop(nom, None)
+        st.session_state.messages = []
+        st.rerun()
 
-    with st.sidebar:
-        st.header("Manuels")
+
+def barre_manuels(cle: str, technicien: bool):
+    st.header("Manuels")
+    if technicien:
         fichier = st.file_uploader(
             "Ajouter un manuel PDF",
             type=["pdf"],
@@ -48,7 +151,7 @@ def main():
         indexer = st.button("Indexer les PDF", key="indexer")
         if fichier is not None and (importer or indexer):
             try:
-                nom = api.importer_document(fichier.name, fichier.getvalue())
+                nom = api.importer_document(fichier.name, fichier.getvalue(), cle=cle)
             except api.ErreurAPI as erreur:
                 st.error(erreur.message)
                 indexer = False
@@ -61,7 +164,7 @@ def main():
                 "Indexation des PDF… Si un traitement est déjà en cours, attente de son résultat."
             ):
                 try:
-                    resultat = api.indexer()
+                    resultat = api.indexer(cle=cle)
                 except api.ErreurAPI as erreur:
                     st.error(f"Indexation échouée : {erreur.message}")
                 else:
@@ -75,41 +178,66 @@ def main():
             "Les PDF sont analysés avec LlamaIndex : texte, tableaux et descriptions visuelles. "
             "Un clic supplémentaire attend l'indexation existante."
         )
-        try:
-            manuels = api.documents_indexes()
-        except api.ErreurAPI:
-            st.caption("Liste des PDF indexés indisponible.")
-        else:
-            st.selectbox(
-                "PDF indexés",
-                manuels,
-                index=None,
-                placeholder="Voir les PDF indexés" if manuels else "Aucun PDF indexé",
-                disabled=not manuels,
-            )
-        st.divider()
-        st.caption(
-            "Chaque question est indépendante. Précisez le modèle de l'appareil "
-            "ou son numéro de série à chaque demande."
+    try:
+        manuels = api.documents_indexes(cle=cle)
+    except api.ErreurAPI:
+        st.caption("Liste des PDF indexés indisponible.")
+    else:
+        st.selectbox(
+            "PDF indexés",
+            manuels,
+            index=None,
+            placeholder="Voir les PDF indexés" if manuels else "Aucun PDF indexé",
+            disabled=not manuels,
         )
-        if st.button("Effacer l'historique", key="effacer", use_container_width=True):
-            st.session_state.messages = []
-            st.rerun()
+    st.divider()
+    st.caption(
+        "Chaque question est indépendante. Précisez le modèle de l'appareil, "
+        "son numéro de série ou son identifiant de parc à chaque demande."
+    )
+    if st.button("Effacer l'historique", key="effacer", use_container_width=True):
+        st.session_state.messages = []
+        st.rerun()
+
+
+def cartes_accueil():
+    documentation, garantie, maintenance = st.columns(3)
+    with documentation, st.container(border=True):
+        st.subheader("Dépannage")
+        st.write("Consultez vos manuels, avec les pages et figures utilisées.")
+        st.caption("Exemple : Comment charger le papier sur une Epson ET-2850 ?")
+    with garantie, st.container(border=True):
+        st.subheader("Garantie")
+        st.write("Vérifiez la couverture de votre appareil avec son numéro de série.")
+        st.caption("Exemple : Mon imprimante PX200-0042 est-elle sous garantie ?")
+    with maintenance, st.container(border=True):
+        st.subheader("Maintenance")
+        st.write(
+            "Historique et tickets d'un équipement du parc ; un ticket n'est créé "
+            "qu'après votre approbation."
+        )
+        st.caption(
+            "Exemples : Historique de IMP-CASA-01 ; "
+            "IMP-CASA-02 fait des bourrages papier"
+        )
+
+
+def main():
+    st.set_page_config(page_title="MAINTiDOC", page_icon="🔧", layout="centered")
+    st.session_state.setdefault("messages", [])
+
+    with st.sidebar:
+        barre_compte()
+        compte = st.session_state.get("compte")
+        if compte is not None:
+            barre_manuels(st.session_state["cle"], compte["role"] == "technicien")
 
     st.title("MAINTiDOC — Votre assistant de maintenance")
     st.write("Un problème avec votre appareil ? Trouvons la bonne réponse.")
+    if compte is None:
+        st.info(SANS_COMPTE)
     if not st.session_state.messages:
-        documentation, garantie = st.columns(2)
-        with documentation, st.container(border=True):
-            st.subheader("Dépannage")
-            st.write("Consultez vos manuels, avec les pages et figures utilisées.")
-            st.caption("Exemple : Comment charger le papier sur une Epson ET-2850 ?")
-        with garantie, st.container(border=True):
-            st.subheader("Garantie")
-            st.write(
-                "Vérifiez la couverture de votre appareil avec son numéro de série."
-            )
-            st.caption("Exemple : Mon imprimante PX200-0042 est-elle sous garantie ?")
+        cartes_accueil()
 
     for message in st.session_state.messages:
         afficher_message(message)
@@ -117,9 +245,10 @@ def main():
     saisie = st.chat_input(
         "Décrivez votre problème ou posez votre question…",
         max_chars=LONGUEUR_MAX_QUESTION,
+        disabled=compte is None,
     )
     question = (saisie or "").strip()
-    if not question:
+    if not question or compte is None:
         return
     message = {"role": "user", "content": question}
     st.session_state.messages.append(message)
@@ -127,7 +256,7 @@ def main():
 
     with st.status("Recherche d'une réponse…", expanded=True) as statut:
         try:
-            resultat = api.poser_question(question)
+            resultat = api.poser_question(question, cle=st.session_state["cle"])
         except api.ErreurAPI as erreur:
             statut.update(label="La demande a échoué", state="error", expanded=False)
             message = {
@@ -138,15 +267,16 @@ def main():
                 "erreur": erreur.message,
             }
         else:
-            for etape in resultat["parcours"][:-1]:
-                statut.write(f"{etape} : terminé")
-            statut.update(label="Réponse prête", state="complete", expanded=False)
-            message = {
-                "role": "assistant",
-                "content": resultat["reponse"],
-                "parcours": " → ".join(resultat["parcours"]),
-                "figures": resultat["figures"],
-            }
+            for etape in resultat["parcours"]:
+                if etape != "END":
+                    statut.write(f"{etape} : terminé")
+            libelle = (
+                "Brouillon prêt : votre approbation est requise"
+                if resultat.get("statut") == "approbation_requise"
+                else "Réponse prête"
+            )
+            statut.update(label=libelle, state="complete", expanded=False)
+            message = message_resultat(resultat)
     st.session_state.messages.append(message)
     afficher_message(message)
 

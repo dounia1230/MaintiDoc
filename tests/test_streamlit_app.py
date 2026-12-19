@@ -21,6 +21,49 @@ PARCOURS = ["Orchestrateur", "Agent documentaire", "Orchestrateur", "END"]
 HORS_LIGNE = (
     "API injoignable à http://127.0.0.1:8010. Démarrez-la avec : uv run maintidoc-api"
 )
+COMPTES = {
+    "cle-tech": {"identifiant": "tech.casa", "role": "technicien", "sites": ["CASA"]},
+    "cle-lecteur": {
+        "identifiant": "lecteur.casa",
+        "role": "lecteur",
+        "sites": ["CASA"],
+    },
+}
+TITRE = "Bourrage papier récurrent"
+DESCRIPTION = "Bourrages répétés au bac arrière depuis la dernière intervention."
+EMPREINTE = "e" * 64
+BROUILLON = {
+    "id": "b1",
+    "equipement": "IMP-CASA-01",
+    "titre": TITRE,
+    "description": DESCRIPTION,
+    "empreinte": EMPREINTE,
+    "expire_le": "2026-12-19T10:15:00Z",
+}
+PARCOURS_MAINTENANCE = [
+    "Orchestrateur",
+    "Identification de l'équipement",
+    "Consultation de la maintenance",
+    "Analyse de la demande",
+    "Attente d'approbation",
+]
+TICKET_CREE = "Ticket T-0004 créé pour IMP-CASA-01 : « Bourrage papier récurrent »."
+
+
+def reponse_maintenance(statut, reponse, **champs):
+    return {
+        "conversation_id": "c1",
+        "statut": statut,
+        "reponse": reponse,
+        "parcours": PARCOURS_MAINTENANCE,
+        "sources": [],
+        "figures": [],
+        "brouillon": None,
+        "ticket": None,
+        "clarification": None,
+        "erreur": None,
+        **champs,
+    }
 
 
 def png():
@@ -31,10 +74,31 @@ def png():
 
 @pytest.fixture
 def interface(monkeypatch):
-    simule = SimpleNamespace(questions=[], imports=[], indexations=[], manuels=[])
+    simule = SimpleNamespace(
+        questions=[],
+        imports=[],
+        indexations=[],
+        manuels=[],
+        listes=[],
+        cles=[],
+        approbations=[],
+        reponse_approbation=None,
+    )
 
-    def poser_question(question, photo_reference=""):
+    def moi(*, cle):
+        if cle not in COMPTES:
+            raise api_client.ErreurAPI("Clé d'accès invalide.")
+        return COMPTES[cle]
+
+    def poser_question(question, photo_reference="", *, cle):
         simule.questions.append(question)
+        simule.cles.append(cle)
+        if question == "Brouillon":
+            return reponse_maintenance(
+                "approbation_requise",
+                "Historique de IMP-CASA-01 consulté. Un brouillon est proposé.",
+                brouillon=BROUILLON,
+            )
         if question == "Échec":
             raise api_client.ErreurAPI("Serveur indisponible")
         if question == "Hors ligne":
@@ -53,19 +117,46 @@ def interface(monkeypatch):
             "figures": [{"legende": LEGENDE, "contenu": png()}],
         }
 
-    def importer_document(nom, contenu):
+    def importer_document(nom, contenu, *, cle):
         simule.imports.append((nom, contenu))
         return "manuel_abc.pdf"
 
-    def indexer():
+    def indexer(*, cle):
         simule.indexations.append("indexation")
         return "Indexation terminée : 1 passage et 0 figure."
 
+    def documents_indexes(*, cle):
+        simule.listes.append(cle)
+        return list(simule.manuels)
+
+    def approuver(conversation_id, decision, empreinte, *, cle):
+        simule.approbations.append((conversation_id, decision, empreinte, cle))
+        if simule.reponse_approbation is not None:
+            return simule.reponse_approbation
+        if decision == "annuler":
+            return reponse_maintenance(
+                "terminee", "Brouillon annulé : aucun ticket créé."
+            )
+        ticket = {"id": "T-0004", "equipement": "IMP-CASA-01", "titre": TITRE}
+        return reponse_maintenance("terminee", TICKET_CREE, ticket=ticket)
+
+    monkeypatch.setattr(api_client, "moi", moi)
     monkeypatch.setattr(api_client, "poser_question", poser_question)
     monkeypatch.setattr(api_client, "importer_document", importer_document)
     monkeypatch.setattr(api_client, "indexer", indexer)
-    monkeypatch.setattr(api_client, "documents_indexes", lambda: simule.manuels)
+    monkeypatch.setattr(api_client, "documents_indexes", documents_indexes)
+    monkeypatch.setattr(api_client, "approuver", approuver)
     return AppTest.from_file(str(APP), default_timeout=20).run(), simule
+
+
+def connecter(app, cle="cle-tech"):
+    app.text_input(key="saisie_cle").input(cle)
+    app.button(key="connexion").click().run()
+    return app
+
+
+def cles_boutons(app):
+    return [bouton.key for bouton in app.button]
 
 
 def pdf_de_test():
@@ -76,7 +167,9 @@ def pdf_de_test():
 
 def test_question_texte_affiche_une_figure_du_manuel(interface):
     app, simule = interface
+    connecter(app)
     assert not app.exception
+    assert simule.cles == [] and simule.listes == ["cle-tech"]
     assert not simule.questions  # Ouvrir l'interface n'appelle aucun modèle.
     assert app.sidebar.selectbox[0].label == "PDF indexés"
     assert app.sidebar.selectbox[0].proto.disabled
@@ -84,6 +177,7 @@ def test_question_texte_affiche_une_figure_du_manuel(interface):
     app.chat_input[0].set_value("Que signifie E02 ?").run()
     assert not app.exception
     assert simule.questions == ["Que signifie E02 ?"]
+    assert simule.cles == ["cle-tech"]
     assert not app.chat_message[0].image
     assert app.chat_message[-1].markdown[0].value == REPONSE
     assert app.session_state.messages[-1]["figures"][0]["legende"] == LEGENDE
@@ -104,6 +198,7 @@ def test_question_texte_affiche_une_figure_du_manuel(interface):
 
 def test_erreur_visible_et_nouvelle_question_possible(interface):
     app, simule = interface
+    connecter(app)
     app.chat_input[0].set_value("Échec").run()
     assert not app.exception
     assert "Ollama" in app.error[0].value
@@ -116,6 +211,7 @@ def test_erreur_visible_et_nouvelle_question_possible(interface):
 
 def test_api_injoignable_affichee_sans_exception(interface):
     app, _ = interface
+    connecter(app)
     app.chat_input[0].set_value("Hors ligne").run()
     assert not app.exception
     assert "l'API" in app.error[0].value
@@ -124,11 +220,12 @@ def test_api_injoignable_affichee_sans_exception(interface):
 
 def test_import_pdf_indexation_et_erreur_recuperable(interface, monkeypatch):
     app, simule = interface
+    connecter(app)
     contenu = pdf_de_test()
     app.file_uploader[0].upload("manuel.pdf", contenu, "application/pdf").run()
     assert not simule.imports and not simule.indexations
 
-    def echec():
+    def echec(*, cle):
         raise api_client.ErreurAPI("Ollama indisponible")
 
     monkeypatch.setattr(api_client, "indexer", echec)
@@ -138,7 +235,7 @@ def test_import_pdf_indexation_et_erreur_recuperable(interface, monkeypatch):
     assert "Ollama indisponible" in app.error[0].value
     assert app.session_state["import_pdf"] == "manuel_abc.pdf"
 
-    def indexer():
+    def indexer(*, cle):
         simule.manuels.append("manuel_abc.pdf")
         return "Indexation terminée : 1 passage et 0 figure."
 
@@ -153,8 +250,9 @@ def test_import_pdf_indexation_et_erreur_recuperable(interface, monkeypatch):
 
 def test_pdf_invalide_empeche_indexation(interface, monkeypatch):
     app, simule = interface
+    connecter(app)
 
-    def refuser(nom, contenu):
+    def refuser(nom, contenu, *, cle):
         raise api_client.ErreurAPI("Fichier invalide : PDF protégé ou sans page.")
 
     monkeypatch.setattr(api_client, "importer_document", refuser)
@@ -167,8 +265,9 @@ def test_pdf_invalide_empeche_indexation(interface, monkeypatch):
 
 def test_liste_indisponible_ne_bloque_pas_streamlit(interface, monkeypatch):
     app, _ = interface
+    connecter(app)
 
-    def indisponible():
+    def indisponible(*, cle):
         raise api_client.ErreurAPI("Qdrant indisponible : down")
 
     monkeypatch.setattr(api_client, "documents_indexes", indisponible)
@@ -182,8 +281,9 @@ def test_liste_indisponible_ne_bloque_pas_streamlit(interface, monkeypatch):
 
 def test_indexation_affiche_le_message_de_l_api(interface, monkeypatch):
     app, _ = interface
+    connecter(app)
 
-    def echec():
+    def echec(*, cle):
         raise api_client.ErreurAPI(
             "Serveur MCP injoignable à http://127.0.0.1:24001/mcp. "
             "Démarrez-le avec : uv run maintidoc-mcp"
@@ -199,5 +299,131 @@ def test_saisie_limitee_a_la_longueur_acceptee_par_l_api(interface):
     from maintidoc import config
 
     app, _ = interface
+    connecter(app)
     assert config.LONGUEUR_MAX_QUESTION == 2000
     assert app.chat_input[0].proto.max_chars == config.LONGUEUR_MAX_QUESTION
+
+
+def test_sans_connexion_aucune_question(interface):
+    app, simule = interface
+    assert not app.exception
+    assert app.chat_input[0].proto.disabled
+    assert any("maintidoc-comptes init" in info.value for info in app.info)
+    assert not app.file_uploader and not app.sidebar.selectbox
+    assert "connexion" in cles_boutons(app) and "indexer" not in cles_boutons(app)
+    assert simule.questions == [] and simule.listes == []
+
+
+def test_mauvaise_cle_affiche_l_erreur(interface):
+    app, simule = interface
+    connecter(app, "mauvaise")
+    assert not app.exception
+    assert "Clé d'accès invalide." in [erreur.value for erreur in app.error]
+    assert app.chat_input[0].proto.disabled
+    assert "connexion" in cles_boutons(app)
+    assert simule.listes == []
+
+
+def test_lecteur_ne_voit_pas_l_import(interface):
+    app, _ = interface
+    connecter(app, "cle-lecteur")
+    assert not app.exception
+    assert not app.file_uploader
+    assert "indexer" not in cles_boutons(app)
+    assert app.sidebar.selectbox[0].label == "PDF indexés"
+    assert "Connecté : lecteur.casa (lecteur, CASA)" in [
+        caption.value for caption in app.sidebar.caption
+    ]
+    assert not app.chat_input[0].proto.disabled
+
+
+def test_brouillon_approuve(interface):
+    app, simule = interface
+    connecter(app)
+    app.chat_input[0].set_value("Brouillon").run()
+    assert not app.exception
+    assert {"approuver_c1", "annuler_c1"} <= set(cles_boutons(app))
+    assert "Brouillon de ticket — IMP-CASA-01" in [
+        titre.value for titre in app.subheader
+    ]
+    # Le contenu approuvé s'affiche tel quel, sans interprétation Markdown.
+    assert [TITRE, DESCRIPTION] == [texte.value for texte in app.text]
+    assert any(caption.value.startswith("Expire à ") for caption in app.caption)
+    app.button(key="approuver_c1").click().run()
+    assert not app.exception
+    assert simule.approbations == [("c1", "approuver", EMPREINTE, "cle-tech")]
+    assert "approuver_c1" not in cles_boutons(app)
+    assert app.chat_message[-1].markdown[0].value == TICKET_CREE
+    assert app.session_state.messages[1]["decision"] == "approuver"
+
+
+def test_echec_de_creation_garde_les_boutons(interface):
+    app, simule = interface
+    simule.reponse_approbation = reponse_maintenance(
+        "approbation_requise",
+        "Historique de IMP-CASA-01 consulté. Un brouillon est proposé.",
+        brouillon=BROUILLON,
+        erreur="Serveur de maintenance injoignable.",
+    )
+    connecter(app)
+    app.chat_input[0].set_value("Brouillon").run()
+    app.button(key="approuver_c1").click().run()
+    assert not app.exception
+    assert "Serveur de maintenance injoignable." in [e.value for e in app.error]
+    assert {"approuver_c1", "annuler_c1"} <= set(cles_boutons(app))
+    assert len(app.chat_message) == 2
+
+
+def test_erreur_api_sur_approbation_garde_les_boutons(interface, monkeypatch):
+    app, _ = interface
+
+    def refuser(conversation_id, decision, empreinte, *, cle):
+        raise api_client.ErreurAPI(
+            "Brouillon expiré (15 minutes) : reposez la question."
+        )
+
+    connecter(app)
+    app.chat_input[0].set_value("Brouillon").run()
+    monkeypatch.setattr(api_client, "approuver", refuser)
+    app.button(key="approuver_c1").click().run()
+    assert not app.exception
+    assert any("Brouillon expiré" in erreur.value for erreur in app.error)
+    assert "approuver_c1" in cles_boutons(app)
+
+
+def test_annulation(interface):
+    app, simule = interface
+    connecter(app)
+    app.chat_input[0].set_value("Brouillon").run()
+    app.button(key="annuler_c1").click().run()
+    assert not app.exception
+    assert simule.approbations == [("c1", "annuler", EMPREINTE, "cle-tech")]
+    assert "approuver_c1" not in cles_boutons(app)
+    assert "annuler_c1" not in cles_boutons(app)
+    assert app.chat_message[-1].markdown[0].value == (
+        "Brouillon annulé : aucun ticket créé."
+    )
+
+
+def test_deconnexion_efface_l_historique(interface):
+    app, _ = interface
+    connecter(app)
+    app.chat_input[0].set_value("Que signifie E02 ?").run()
+    assert app.chat_message
+    app.button(key="deconnexion").click().run()
+    assert not app.exception
+    assert not app.chat_message
+    assert app.session_state.messages == []
+    assert app.chat_input[0].proto.disabled
+    assert "connexion" in cles_boutons(app)
+
+
+def test_carte_maintenance_sur_l_accueil(interface):
+    app, _ = interface
+    connecter(app)
+    assert [titre.value for titre in app.subheader] == [
+        "Dépannage",
+        "Garantie",
+        "Maintenance",
+    ]
+    assert any("IMP-CASA-01" in caption.value for caption in app.caption)
