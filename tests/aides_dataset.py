@@ -83,3 +83,17 @@ def pages_de_parties_differentes(source="m.pdf"):
         for q in range(p + 1, 60)
         if dataset.partie(source, p) != dataset.partie(source, q)
     )
+
+
+class FauxEmbeddings:
+    def get_query_embedding(self, question):
+        return [0.0]
+
+
+class FausseBase:
+    def __init__(self, proches):
+        self.resultats, self.appels = proches, []
+
+    def proches(self, vecteur, nombre=6, sources=None):
+        self.appels.append(nombre)
+        return self.resultats
