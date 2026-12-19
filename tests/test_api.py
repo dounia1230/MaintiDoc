@@ -53,7 +53,8 @@ def api(monkeypatch, tmp_path):
         return {"reponse": REPONSE, "parcours": PARCOURS}
 
     monkeypatch.setattr(api_main, "interroger", interroger)
-    yield SimpleNamespace(client=TestClient(api_main.app), appels=appels)
+    client = TestClient(api_main.app, base_url=config.API_URL)
+    yield SimpleNamespace(client=client, appels=appels)
     api_main.app.dependency_overrides.clear()
 
 
@@ -226,7 +227,11 @@ def test_index_lance_mcp_et_deplie_les_groupes_erreurs(api, monkeypatch):
 
 
 def test_client_api_de_bout_en_bout(api, monkeypatch):
-    monkeypatch.setattr(api_client, "_client", lambda timeout: TestClient(api_main.app))
+    monkeypatch.setattr(
+        api_client,
+        "_client",
+        lambda timeout: TestClient(api_main.app, base_url=config.API_URL),
+    )
     reponse = api_client.poser_question("Que signifie E02 ?")
     assert reponse["parcours"] == PARCOURS
     assert reponse["figures"][0]["legende"] == (
@@ -282,3 +287,36 @@ def test_delai_depasse_sur_une_question_ne_parle_pas_d_indexation(
     assert "indexation" not in reponse.json()["detail"]
     assert "délai d'attente" in reponse.json()["detail"]
     assert "TaskGroup" not in reponse.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "entetes,statut",
+    [
+        ({"origin": "http://site-malveillant.example"}, 403),
+        ({"host": "site-malveillant.example"}, 400),
+    ],
+)
+def test_requete_d_un_autre_site_refusee_sans_rien_ecrire(
+    api, monkeypatch, entetes, statut
+):
+    indexations = []
+
+    async def indexer():
+        indexations.append("indexation")
+        return "Indexation terminée"
+
+    monkeypatch.setattr(api_main, "indexer_manuels", indexer)
+    fichier = {"fichier": ("manuel.pdf", pdf_valide(), "application/pdf")}
+    reponse = api.client.post("/documents", headers=entetes, files=fichier)
+    assert reponse.status_code == statut
+    assert not list(config.dossier("documents").glob("*"))
+    assert api.client.post("/index", headers=entetes).status_code == statut
+    assert not indexations
+
+
+def test_page_docs_de_l_api_reste_utilisable(api):
+    origine = config.API_URL.rstrip("/")
+    reponse = api.client.post(
+        "/questions", headers={"origin": origine}, json={"question": "E02 ?"}
+    )
+    assert reponse.status_code == 200

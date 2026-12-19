@@ -9,8 +9,10 @@ from urllib.parse import urlsplit
 import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StringConstraints
 from qdrant_client.http.exceptions import ApiException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from maintidoc.agents.graph import interroger
 from maintidoc.config import (
@@ -32,6 +34,26 @@ app = FastAPI(
     description="Questions documentaires sourcées, imports de manuels et de photos.",
 )
 Identite = Annotated[Utilisateur, Depends(utilisateur_courant)]
+
+ADRESSE = urlsplit(API_URL)
+HOTES_AUTORISES = sorted({"127.0.0.1", "localhost", ADRESSE.hostname or "127.0.0.1"})
+ORIGINES_AUTORISEES = {
+    f"{ADRESSE.scheme}://{hote}:{ADRESSE.port or 8010}" for hote in HOTES_AUTORISES
+}
+
+
+@app.middleware("http")
+async def refuser_les_autres_sites(requete, suivant):
+    # Un navigateur joint Origin aux requêtes d'un autre site : une page visitée
+    # ne doit ni déposer de PDF dans le corpus ni lancer une indexation.
+    origine = requete.headers.get("origin")
+    if origine and origine not in ORIGINES_AUTORISEES:
+        return JSONResponse({"detail": "Origine non autorisée."}, status_code=403)
+    return await suivant(requete)
+
+
+# Un nom d'hôte inconnu signale un rebond DNS vers cette API locale.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOTES_AUTORISES)
 
 
 class Question(BaseModel):
@@ -180,8 +202,7 @@ async def indexer(utilisateur: Identite):
 
 
 def main():
-    adresse = urlsplit(API_URL)
-    uvicorn.run(app, host=adresse.hostname or "127.0.0.1", port=adresse.port or 8010)
+    uvicorn.run(app, host=ADRESSE.hostname or "127.0.0.1", port=ADRESSE.port or 8010)
 
 
 if __name__ == "__main__":

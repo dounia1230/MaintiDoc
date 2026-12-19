@@ -231,7 +231,9 @@ def test_vrai_transport_mcp_et_expiration_de_la_connexion(monkeypatch, expiratio
                 assert await client.indexer_manuels() == "Indexation de test terminée"
 
             def verifier_api():
-                reponse = TestClient(api_main.app).post("/index")
+                reponse = TestClient(api_main.app, base_url=config.API_URL).post(
+                    "/index"
+                )
                 if expiration:
                     assert reponse.status_code == 502
                     assert "délai d'attente" in reponse.json()["detail"]
