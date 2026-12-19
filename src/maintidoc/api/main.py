@@ -16,7 +16,13 @@ from qdrant_client.http.exceptions import ApiException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from maintidoc.agents.graph import etat_conversation, interroger, reprendre
-from maintidoc.api.schemas import Approbation, Compte, Reponse
+from maintidoc.api.schemas import (
+    Approbation,
+    Compte,
+    HistoriqueEquipement,
+    Reponse,
+    TicketsOuverts,
+)
 from maintidoc.config import (
     API_URL,
     LONGUEUR_MAX_QUESTION,
@@ -26,7 +32,12 @@ from maintidoc.config import (
 )
 from maintidoc.ingestion import uploads
 from maintidoc.ingestion.uploads import trouver_photo
-from maintidoc.mcp.client import indexer_manuels, message_erreur
+from maintidoc.mcp.client import (
+    historique,
+    indexer_manuels,
+    message_erreur,
+    tickets_ouverts,
+)
 from maintidoc.retrieval.figures import figures_reponse, sources_reponse
 from maintidoc.retrieval.vector_store import manuels_indexes
 from maintidoc.security.identite import (
@@ -223,6 +234,33 @@ async def approuver(
                 status_code=503, detail=message_erreur(erreur, "question")
             ) from erreur
     return reponse_api(resultat)
+
+
+def erreur_maintenance(erreur: RuntimeError) -> HTTPException:
+    """Refus métier du serveur de maintenance (404, 403) ou service indisponible."""
+    message = str(erreur)
+    if message.startswith("Équipement inconnu"):
+        return HTTPException(status_code=404, detail=message)
+    if message.startswith("Accès refusé"):
+        return HTTPException(status_code=403, detail=message)
+    return HTTPException(status_code=503, detail=message)
+
+
+@app.get("/equipements/{equipement_id}/historique", response_model=HistoriqueEquipement)
+async def historique_equipement(equipement_id: str, utilisateur: Identite):
+    """Historique lu avec l'identité du compte connecté : le serveur vérifie le site."""
+    try:
+        return await historique(utilisateur.identifiant, equipement_id)
+    except RuntimeError as erreur:
+        raise erreur_maintenance(erreur) from erreur
+
+
+@app.get("/equipements/{equipement_id}/tickets", response_model=TicketsOuverts)
+async def tickets_equipement(equipement_id: str, utilisateur: Identite):
+    try:
+        return await tickets_ouverts(utilisateur.identifiant, equipement_id)
+    except RuntimeError as erreur:
+        raise erreur_maintenance(erreur) from erreur
 
 
 def enregistrer(fichier: UploadFile, extensions: set[str], formats: str) -> Path:

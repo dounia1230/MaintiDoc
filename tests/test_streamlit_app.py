@@ -82,6 +82,7 @@ def interface(monkeypatch):
         listes=[],
         cles=[],
         approbations=[],
+        consultations=[],
         reponse_approbation=None,
     )
 
@@ -140,6 +141,49 @@ def interface(monkeypatch):
         ticket = {"id": "T-0004", "equipement": "IMP-CASA-01", "titre": TITRE}
         return reponse_maintenance("terminee", TICKET_CREE, ticket=ticket)
 
+    def historique_equipement(equipement, *, cle):
+        simule.consultations.append((equipement, cle))
+        if equipement == "IMP-RABAT-01":
+            raise api_client.ErreurAPI(
+                "Accès refusé : IMP-RABAT-01 n'est pas rattaché à un site de votre compte."
+            )
+        return {
+            "equipement": {
+                "id": "IMP-CASA-01",
+                "famille": "imprimante",
+                "modele": "Epson ET-2850",
+                "numero_serie": "X5NC001234",
+                "site": "CASA",
+                "mise_en_service": "2024-03-12",
+            },
+            "interventions": [
+                {
+                    "date": "2026-05-14",
+                    "type": "corrective",
+                    "resume": "Bourrage papier récurrent.",
+                    "intervenant": "tech.casa",
+                }
+            ],
+        }
+
+    def tickets_ouverts(equipement, *, cle):
+        return {
+            "equipement": equipement,
+            "tickets": [
+                {
+                    "id": "T-0009",
+                    "equipement": equipement,
+                    "titre": "Voyant encre",
+                    "description": "Le voyant reste allumé.",
+                    "statut": "ouvert",
+                    "cree_par": "tech.casa",
+                    "cree_le": "2026-12-01T09:00:00",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(api_client, "historique_equipement", historique_equipement)
+    monkeypatch.setattr(api_client, "tickets_ouverts", tickets_ouverts)
     monkeypatch.setattr(api_client, "moi", moi)
     monkeypatch.setattr(api_client, "poser_question", poser_question)
     monkeypatch.setattr(api_client, "importer_document", importer_document)
@@ -427,3 +471,28 @@ def test_carte_maintenance_sur_l_accueil(interface):
         "Maintenance",
     ]
     assert any("IMP-CASA-01" in caption.value for caption in app.caption)
+
+
+def test_consultation_d_un_equipement(interface):
+    app, simule = interface
+    connecter(app)
+    app.text_input(key="equipement_saisi").input(" imp-casa-01 ")
+    app.button(key="consulter_equipement").click().run()
+    assert not app.exception
+    assert simule.consultations == [("IMP-CASA-01", "cle-tech")]
+    assert "IMP-CASA-01 — Epson ET-2850, site CASA" in [s.value for s in app.subheader]
+    historique, tickets = app.table
+    assert "Bourrage papier récurrent." in historique.value.to_string()
+    assert "Voyant encre" in tickets.value.to_string()
+    # Aucune question n'a été posée au modèle pour consulter la fiche.
+    assert simule.questions == []
+
+
+def test_consultation_refusee_affiche_l_erreur(interface):
+    app, _ = interface
+    connecter(app)
+    app.text_input(key="equipement_saisi").input("IMP-RABAT-01")
+    app.button(key="consulter_equipement").click().run()
+    assert not app.exception
+    assert any("Accès refusé" in erreur.value for erreur in app.error)
+    assert not app.table

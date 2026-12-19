@@ -132,10 +132,58 @@ def barre_compte():
     sites = ", ".join(compte["sites"])
     st.caption(f"Connecté : {compte['identifiant']} ({compte['role']}, {sites})")
     if st.button("Se déconnecter", key="deconnexion"):
-        for nom in ("cle", "compte"):
+        for nom in ("cle", "compte", "fiche_equipement"):
             st.session_state.pop(nom, None)
         st.session_state.messages = []
         st.rerun()
+
+
+def barre_maintenance(cle: str):
+    """Consultation directe d'un équipement : historique et tickets ouverts."""
+    st.header("Maintenance")
+    saisie = st.text_input(
+        "Équipement", placeholder="IMP-CASA-01 ou P-101", key="equipement_saisi"
+    )
+    if st.button("Consulter", key="consulter_equipement"):
+        equipement = saisie.strip().upper()
+        try:
+            st.session_state["fiche_equipement"] = {
+                "historique": api.historique_equipement(equipement, cle=cle),
+                "tickets": api.tickets_ouverts(equipement, cle=cle),
+            }
+        except api.ErreurAPI as erreur:
+            st.session_state.pop("fiche_equipement", None)
+            st.error(erreur.message)
+
+
+def afficher_fiche_equipement(fiche: dict):
+    equipement = fiche["historique"]["equipement"]
+    with st.container(border=True):
+        st.subheader(
+            f"{equipement['id']} — {equipement['modele']}, site {equipement['site']}"
+        )
+        st.caption(
+            f"N° de série {equipement['numero_serie']}, "
+            f"mis en service le {equipement['mise_en_service']}"
+        )
+        st.markdown("**Interventions**")
+        if fiche["historique"]["interventions"]:
+            st.table(fiche["historique"]["interventions"])
+        else:
+            st.caption("Aucune intervention enregistrée.")
+        st.markdown("**Tickets ouverts**")
+        tickets = [
+            {cle: ticket[cle] for cle in ("id", "titre", "description", "cree_le")}
+            for ticket in fiche["tickets"]["tickets"]
+        ]
+        if tickets:
+            st.table(tickets)
+        else:
+            st.caption("Aucun ticket ouvert.")
+        st.caption(
+            "Pour proposer un ticket, décrivez le problème dans le chat en citant "
+            "l'identifiant : un brouillon vous sera soumis avant toute création."
+        )
 
 
 def barre_manuels(cle: str, gestion_corpus: bool):
@@ -231,12 +279,15 @@ def main():
         barre_compte()
         compte = st.session_state.get("compte")
         if compte is not None:
+            barre_maintenance(st.session_state["cle"])
             barre_manuels(st.session_state["cle"], peut_modifier_corpus(compte["role"]))
 
     st.title("MAINTiDOC — Votre assistant de maintenance")
     st.write("Un problème avec votre appareil ? Trouvons la bonne réponse.")
     if compte is None:
         st.info(SANS_COMPTE)
+    if compte is not None and st.session_state.get("fiche_equipement"):
+        afficher_fiche_equipement(st.session_state["fiche_equipement"])
     if not st.session_state.messages:
         cartes_accueil()
 

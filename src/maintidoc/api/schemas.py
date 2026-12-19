@@ -20,6 +20,44 @@ class Compte(BaseModel):
     sites: list[str]
 
 
+class FicheEquipement(BaseModel):
+    id: str
+    famille: str
+    modele: str
+    numero_serie: str
+    site: str
+    mise_en_service: str
+
+
+class Intervention(BaseModel):
+    date: str
+    type: str
+    resume: str
+    intervenant: str
+
+
+class HistoriqueEquipement(BaseModel):
+    """Historique d'un équipement, du plus récent au plus ancien."""
+
+    equipement: FicheEquipement
+    interventions: list[Intervention]
+
+
+class TicketOuvert(BaseModel):
+    id: str
+    equipement: str
+    titre: str
+    description: str
+    statut: str
+    cree_par: str
+    cree_le: str
+
+
+class TicketsOuverts(BaseModel):
+    equipement: str
+    tickets: list[TicketOuvert]
+
+
 class Figure(BaseModel):
     legende: str
     contenu_base64: str

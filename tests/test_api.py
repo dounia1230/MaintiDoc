@@ -304,6 +304,18 @@ def test_client_approuve_et_decode_les_figures(monkeypatch):
     }
 
 
+def test_client_lit_historique_et_tickets(monkeypatch):
+    corps = {"equipement": "P-101", "tickets": []}
+    requetes = client_simule(monkeypatch, lambda r: httpx.Response(200, json=corps))
+    assert api_client.tickets_ouverts("P-101", cle="cle-abc") == corps
+    assert api_client.historique_equipement("P 101/x", cle="cle-abc") == corps
+    assert [r.url.raw_path for r in requetes] == [
+        b"/equipements/P-101/tickets",
+        b"/equipements/P%20101%2Fx/historique",
+    ]
+    assert requetes[0].headers["authorization"] == "Bearer cle-abc"
+
+
 @pytest.mark.parametrize("cle", ["clé-accentuée", "cle\nretour", ""])
 def test_cle_mal_formee_refusee_sans_requete(monkeypatch, cle):
     requetes = client_simule(monkeypatch, lambda r: httpx.Response(200, json={}))

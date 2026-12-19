@@ -2,13 +2,18 @@
 
 Chaque appel doit porter, en en-tête Authorization, une assertion d'identité signée
 par l'API MAINTiDOC : le serveur ne fait confiance ni à l'agent ni au client. Le rôle
-et les sites du compte sont relus dans data/securite/comptes.json.
+et les sites du compte sont relus dans la base des comptes (data/securite/comptes.sqlite).
 
 Lancement : uv run maintidoc-maintenance [--reinitialiser]
 """
 
 import argparse
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 
+import uvicorn
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
@@ -90,6 +95,38 @@ def create_ticket(
         description,
         approval_token,
     )
+
+
+@contextmanager
+def serveur_en_fil() -> Iterator[str]:
+    """Serveur local sur un port libre, dans un fil : démonstration et tests.
+
+    Renvoie l'URL MCP ; le serveur s'arrête en sortie de bloc.
+    """
+    # Le gestionnaire de sessions HTTP de FastMCP ne démarre qu'une fois par
+    # instance : on en recrée un pour chaque serveur.
+    mcp._session_manager = None
+    http = uvicorn.Server(
+        uvicorn.Config(
+            mcp.streamable_http_app(),
+            host="127.0.0.1",
+            port=0,
+            log_level="critical",
+        )
+    )
+    fil = threading.Thread(target=http.run, daemon=True)
+    fil.start()
+    limite = time.monotonic() + 10
+    while not http.started:
+        if not fil.is_alive() or time.monotonic() > limite:
+            raise RuntimeError("Le serveur de maintenance local n'a pas démarré.")
+        time.sleep(0.02)
+    port = http.servers[0].sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}/mcp"
+    finally:
+        http.should_exit = True
+        fil.join(timeout=10)
 
 
 def main(argv: list[str] | None = None) -> None:

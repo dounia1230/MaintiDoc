@@ -267,7 +267,7 @@ maintidoc/
 | `mcp/maintenance_serveur.py`, `mcp/maintenance_outils.py` | Serveur MCP de maintenance simulé : identité signée, droits par site, création de ticket avec jeton et idempotence |
 | `mcp/client.py` | Clients MCP documentaire et de maintenance, indexation à distance et messages d'erreur |
 | `database/maintenance.py` | Base SQLite du parc simulé, initialisée depuis `data/maintenance/parc_demo.json` |
-| `api/main.py` | API FastAPI : `/health`, `/moi`, `/questions`, `/conversations/{id}/approbation`, `/documents`, `/photos`, `/index` |
+| `api/main.py` | API FastAPI : `/health`, `/moi`, `/questions`, `/conversations/{id}/approbation`, `/equipements/{id}/historique`, `/equipements/{id}/tickets`, `/documents`, `/photos`, `/index` |
 | `api/client.py` | Client HTTP de l'API, avec la clé du compte, utilisé par Streamlit et les futurs bots |
 | `api/schemas.py` | Schémas de réponse (brouillon, ticket) partagés par l'API et l'export LLaMA-Factory |
 | `security/identite.py` | Compte de l'appelant (clé `Bearer`) et rôle technicien exigé |
@@ -370,7 +370,7 @@ Le parc, l'historique et les tickets sont **simulés**. `data/maintenance/parc_d
 
 ### Graphe LangGraph
 
-Le diagramme est la sortie exacte de `construire_graphe().get_graph().draw_mermaid()` ; un test vérifie qu'il reste à jour.
+Le diagramme est la sortie exacte de `construire_graphe().get_graph().draw_mermaid()` ; un test vérifie qu'il reste à jour. [docs/workflow_langgraph.md](docs/workflow_langgraph.md) détaille l'état, les transitions et la séquence d'approbation (livrable L3.1).
 
 ```mermaid
 ---
@@ -453,7 +453,9 @@ Le client terminal ne traite pas la maintenance : une demande qui cite un équip
 
 ### Scénario de démonstration (L3.6)
 
-Sur une base neuve, dans Streamlit :
+Le script `uv run python scripts/demo_etape3.py` déroule le scénario de bout en bout par la vraie API, sur une copie temporaire des données : historique, brouillon, absence de ticket avant l'approbation, approbation, second clic, annulation et refus d'accès. `--modele-simule` le lance sans Ollama, `--sortie demo.md` enregistre le journal.
+
+Dans Streamlit, la barre latérale **Maintenance** affiche l'historique et les tickets ouverts d'un équipement. Sur une base neuve :
 
 1. Se connecter avec la clé de `tech.casa`.
 2. « Historique de IMP-CASA-01 » : les dernières interventions et l'absence de ticket ouvert s'affichent, sans brouillon.

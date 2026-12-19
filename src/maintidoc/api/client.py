@@ -98,6 +98,17 @@ def approuver(conversation_id: str, decision: str, empreinte: str, *, cle: str) 
     return _decoder_figures(corps)
 
 
+def historique_equipement(equipement: str, *, cle: str) -> dict:
+    route = f"/equipements/{quote(equipement, safe='')}/historique"
+    return _appeler("GET", route, 60, cle)
+
+
+def tickets_ouverts(equipement: str, *, cle: str) -> dict:
+    return _appeler(
+        "GET", f"/equipements/{quote(equipement, safe='')}/tickets", 60, cle
+    )
+
+
 def importer_document(nom: str, contenu: bytes, *, cle: str) -> str:
     fichier = {"fichier": (nom, contenu, "application/pdf")}
     return _appeler("POST", "/documents", 30, cle, files=fichier)["nom"]
