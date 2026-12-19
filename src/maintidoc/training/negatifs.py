@@ -24,6 +24,7 @@ NOMBRE_CANDIDATS = 20
 RANG_MIN = 4
 PART_DU_POSITIF = 0.95
 NEGATIFS_MAX = 7
+TRANCHE = 10
 
 
 @dataclass
@@ -118,27 +119,36 @@ def filtrer_negatifs(
         restants.append(document)
 
     gardes = list(enumerate(restants, start=1))[RANG_MIN - 1 :]
+    # Le reranker coûte cher sur CPU : on note par tranches, dans l'ordre des rangs,
+    # jusqu'à NEGATIFS_MAX négatifs. Les négatifs gardés sont les mêmes qu'en notant
+    # tout ; seuls les candidats jamais notés manquent au journal.
     notes = noter(
         exemple["question"],
-        [exemple["positif"]["texte"]] + [d.page_content for _, d in gardes],
+        [exemple["positif"]["texte"]] + [d.page_content for _, d in gardes[:TRANCHE]],
     )
     # Notes déjà passées par la sigmoïde : le seuil compare des probabilités.
-    score_positif, negatifs = notes[0], []
-    for (rang, document), score in zip(gardes, notes[1:]):
-        if score >= PART_DU_POSITIF * score_positif:
-            ratio = score / score_positif if score_positif else None
-            ecartes.append(ecarte(document, rang, score, ratio, "score"))
-        elif len(negatifs) < NEGATIFS_MAX:
-            negatifs.append(
-                {
-                    "texte": document.page_content,
-                    "fichier": document.metadata["source"],
-                    "page": document.metadata["page"],
-                    "type": document.metadata["type"],
-                    "rang": rang,
-                    "score_base": score,
-                }
-            )
+    score_positif, notes, negatifs = notes[0], notes[1:], []
+    for debut in range(0, len(gardes), TRANCHE):
+        tranche = gardes[debut : debut + TRANCHE]
+        if debut:
+            if len(negatifs) >= NEGATIFS_MAX:
+                break
+            notes = noter(exemple["question"], [d.page_content for _, d in tranche])
+        for (rang, document), score in zip(tranche, notes):
+            if score >= PART_DU_POSITIF * score_positif:
+                ratio = score / score_positif if score_positif else None
+                ecartes.append(ecarte(document, rang, score, ratio, "score"))
+            elif len(negatifs) < NEGATIFS_MAX:
+                negatifs.append(
+                    {
+                        "texte": document.page_content,
+                        "fichier": document.metadata["source"],
+                        "page": document.metadata["page"],
+                        "type": document.metadata["type"],
+                        "rang": rang,
+                        "score_base": score,
+                    }
+                )
     for ligne in ecartes:
         ligne["score_positif"] = score_positif
     return score_positif, negatifs, ecartes

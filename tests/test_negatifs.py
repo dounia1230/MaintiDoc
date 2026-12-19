@@ -164,3 +164,32 @@ def test_un_exemple_train_ne_prend_pas_de_negatif_sur_une_page_val_ou_test(
         exemple_pour(positif, split="train"), classes, parties=parties
     )
     assert [n["page"] for n in negs] == pages_train[3:]
+
+
+def test_filtrer_note_par_tranches_jusqu_a_sept_negatifs(monkeypatch):
+    positif = doc("Positif", 5)
+    classes = [doc(f"N{i}", 10 + i) for i in range(1, 31)]
+    trop_proches = {"N5", "N6", "N7", "N8", "N9"}
+    appels = []
+
+    def noter(question, textes):
+        appels.append(textes)
+        return [0.9 if t in trop_proches | {"Positif"} else 0.1 for t in textes]
+
+    monkeypatch.setattr(negatifs, "noter", noter)
+    score, negs, ecartes = negatifs.filtrer_negatifs(exemple_pour(positif), classes)
+    assert appels == [
+        ["Positif"] + [f"N{i}" for i in range(4, 14)],
+        [f"N{i}" for i in range(14, 24)],
+    ]
+    assert score == 0.9
+    assert [n["texte"] for n in negs] == [
+        "N4",
+        "N10",
+        "N11",
+        "N12",
+        "N13",
+        "N14",
+        "N15",
+    ]
+    assert [e["texte"] for e in ecartes] == ["N5", "N6", "N7", "N8", "N9"]
