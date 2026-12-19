@@ -16,6 +16,8 @@ data/processed/*
 data/datasets/*
 !data/datasets/.gitkeep
 data/modeles/
+# Comptes de démonstration : empreintes des clés d'accès.
+data/securite/
 # Dossiers d'avant la réorganisation, encore présents dans les anciens clones.
 data/manuels/
 data/photos/

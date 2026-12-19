@@ -1,4 +1,4 @@
-"""Identités, rôles, permissions et jetons d'approbation.
+"""Identités, comptes de démonstration et jetons signés (identité, approbation).
 
-À compléter aux étapes 3 et 4 (livrables L3.5 et L4.2).
+L'association des comptes de messagerie aux identités viendra à l'étape 4 (L4.2).
 """

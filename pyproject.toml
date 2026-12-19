@@ -39,6 +39,7 @@ maintidoc-mcp = "maintidoc.mcp.server:main"
 maintidoc-api = "maintidoc.api.main:main"
 maintidoc-dataset = "maintidoc.training.cli:main"
 maintidoc-reranker = "maintidoc.training.cli:main_reranker"
+maintidoc-comptes = "maintidoc.security.comptes:main"
 
 # PyTorch avec CUDA 13.2 sous Windows et Linux (GPU NVIDIA, pilote récent) ;
 # les mêmes roues tournent aussi sur CPU. macOS garde les roues de PyPI.

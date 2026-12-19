@@ -18,7 +18,7 @@ from maintidoc.api import client as api_client
 from maintidoc.api import main as api_main
 from maintidoc.api import schemas
 from maintidoc.ingestion import uploads
-from maintidoc.security.identite import utilisateur_courant
+from maintidoc.security.identite import Utilisateur, utilisateur_courant
 
 REPONSE = (
     "Voir manuel.pdf, page 2.\n\nSources consultées :\n"
@@ -54,6 +54,10 @@ def api(monkeypatch, tmp_path):
         return {"reponse": REPONSE, "parcours": PARCOURS}
 
     monkeypatch.setattr(api_main, "interroger", interroger)
+    # Un technicien connecté ; les tests de clés passent par tests/test_comptes.py.
+    api_main.app.dependency_overrides[utilisateur_courant] = lambda: Utilisateur(
+        "tech.casa", "technicien", ("CASA",)
+    )
     client = TestClient(api_main.app, base_url=config.API_URL)
     yield SimpleNamespace(client=client, appels=appels)
     api_main.app.dependency_overrides.clear()
