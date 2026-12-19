@@ -7,14 +7,11 @@ import streamlit as st
 from PIL import Image
 from qdrant_client.http.exceptions import ApiException
 
-from fichiers import (
-    enregistrer_fichier,
-    figures_reponse,
-    indexer_manuels,
-    message_erreur,
-)
-from orchestrateur import construire_graphe
-from stockage import manuels_indexes
+from maintidoc.agents.graph import construire_graphe
+from maintidoc.ingestion.uploads import enregistrer_fichier
+from maintidoc.mcp.client import indexer_manuels, message_erreur
+from maintidoc.retrieval.figures import figures_reponse
+from maintidoc.retrieval.vector_store import manuels_indexes
 
 ETAPES = {
     "orchestrateur": "Orchestrateur",

@@ -3,8 +3,8 @@
 import argparse
 import asyncio
 
-from config import trouver_photo
-from orchestrateur import construire_graphe
+from maintidoc.agents.graph import construire_graphe
+from maintidoc.ingestion.uploads import trouver_photo
 
 
 async def poser_question(graphe, question, photo_reference=""):
@@ -28,7 +28,7 @@ async def main():
     )
     parser.add_argument("question", nargs="?")
     parser.add_argument(
-        "--photo", default="", help="Référence d'une photo dans data/photos"
+        "--photo", default="", help="Référence d'une photo dans data/images"
     )
     args = parser.parse_args()
     graphe = construire_graphe()

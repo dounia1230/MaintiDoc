@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from langchain.tools import tool
 
-from config import DATA
+from maintidoc.config import DATA
 
 REGISTRE = DATA / "garanties.json"
 

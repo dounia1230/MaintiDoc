@@ -4,11 +4,11 @@ from langchain.agents import create_agent
 from langchain.tools import tool
 from langchain_core.messages import AIMessage, ToolMessage
 
-from config import modele, trouver_photo
-from ingestion import base_documentaire, base_figures
-from recherche import figures_des_pages, rechercher_passages
-from stockage import etat_index
-from vision import encoder_images
+from maintidoc.embeddings.image_encoder import encoder_images
+from maintidoc.ingestion.uploads import trouver_photo
+from maintidoc.models.vlm import modele
+from maintidoc.retrieval.retriever import figures_des_pages, rechercher_passages
+from maintidoc.retrieval.vector_store import base_documentaire, base_figures, etat_index
 
 
 async def repondre_documentation(question: str, photo_reference: str = "") -> dict:
@@ -16,7 +16,7 @@ async def repondre_documentation(question: str, photo_reference: str = "") -> di
     figures = base_figures()
     if not etat_index():
         return {
-            "reponse": "Base documentaire vide. Lance d'abord : uv run ingestion.py",
+            "reponse": "Base documentaire vide. Lance d'abord : uv run maintidoc-index",
             "sources": [],
         }
 

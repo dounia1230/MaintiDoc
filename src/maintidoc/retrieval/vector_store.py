@@ -8,7 +8,7 @@ from langchain_core.documents import Document
 from llama_index.core.schema import MetadataMode
 from qdrant_client import QdrantClient, models
 
-from config import (
+from maintidoc.config import (
     CLIP_CHECKPOINT,
     CLIP_MODEL,
     EMBEDDING_DIM,

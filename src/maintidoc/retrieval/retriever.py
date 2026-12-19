@@ -9,7 +9,7 @@ from functools import lru_cache
 import snowballstemmer
 from langchain_core.documents import Document
 
-from config import embeddings
+from maintidoc.embeddings.text_encoder import embeddings
 
 MOTS_VIDES = set(
     "a au aux avec ce ces comment dans de des du elle en est et fait il ils je la le "

@@ -11,7 +11,10 @@ import pymupdf
 import pytest
 from PIL import Image
 
-import fichiers
+from maintidoc import config
+from maintidoc.ingestion import uploads
+from maintidoc.mcp import client
+from maintidoc.retrieval.figures import figures_reponse
 
 
 def image_png(taille=(160, 120)):
@@ -21,15 +24,15 @@ def image_png(taille=(160, 120)):
 
 
 def test_pdf_valide_sans_ecrasement_ni_sortie_du_dossier(tmp_path, monkeypatch):
-    monkeypatch.setattr(fichiers, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DATA", tmp_path)
     with pymupdf.open() as pdf:
         pdf.new_page().insert_text((40, 40), "Premier manuel")
         contenu = pdf.tobytes()
-        chemin = fichiers.enregistrer_fichier("../../manuel.pdf", contenu)
-        assert fichiers.enregistrer_fichier("manuel.pdf", contenu) == chemin
+        chemin = uploads.enregistrer_fichier("../../manuel.pdf", contenu)
+        assert uploads.enregistrer_fichier("manuel.pdf", contenu) == chemin
         pdf[0].insert_text((40, 80), "Nouvelle version")
-        autre = fichiers.enregistrer_fichier("manuel.pdf", pdf.tobytes())
-    assert chemin.parent == tmp_path / "manuels"
+        autre = uploads.enregistrer_fichier("manuel.pdf", pdf.tobytes())
+    assert chemin.parent == tmp_path / "documents"
     assert chemin != autre
     assert chemin.read_bytes() == contenu
     assert len(list(chemin.parent.glob("*.pdf"))) == 2
@@ -46,36 +49,39 @@ def test_pdf_valide_sans_ecrasement_ni_sortie_du_dossier(tmp_path, monkeypatch):
     ],
 )
 def test_import_invalide_necrit_rien(tmp_path, monkeypatch, nom, contenu):
-    monkeypatch.setattr(fichiers, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DATA", tmp_path)
     with pytest.raises(ValueError):
-        fichiers.enregistrer_fichier(nom, contenu)
+        uploads.enregistrer_fichier(nom, contenu)
     assert not list(tmp_path.iterdir())
 
 
 def test_figures_citees_et_pixels_conserves_sans_chemin_externe(tmp_path, monkeypatch):
-    monkeypatch.setattr(fichiers, "DATA", tmp_path)
-    dossier = tmp_path / "figures"
-    dossier.mkdir()
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    dossier = tmp_path / "processed" / "figures"
+    dossier.mkdir(parents=True)
     (dossier / "voyant.png").write_bytes(image_png())
     (tmp_path / "prive.png").write_bytes(image_png())
     reponse = (
         "Réponse.\n\nSources consultées :\n"
-        "- manuel.pdf, page 4, figure : figures/voyant.png\n"
-        "- manuel.pdf, page 4, figure : figures/voyant.png\n"
-        "- autre.pdf, page 1, figure : figures/../prive.png\n"
-        "- autre.pdf, page 1, figure : figures/absente.png\n"
+        "- manuel.pdf, page 4, figure : processed/figures/voyant.png\n"
+        "- manuel.pdf, page 4, figure : processed/figures/voyant.png\n"
+        "- autre.pdf, page 1, figure : processed/figures/../../prive.png\n"
+        "- autre.pdf, page 1, figure : processed/figures/absente.png\n"
     )
-    figures = fichiers.figures_reponse(reponse)
+    figures = figures_reponse(reponse)
     assert len(figures) == 1
-    assert figures[0]["legende"] == "manuel.pdf, page 4 — figure : figures/voyant.png"
+    assert (
+        figures[0]["legende"]
+        == "manuel.pdf, page 4 — figure : processed/figures/voyant.png"
+    )
     (dossier / "voyant.png").unlink()
     assert figures[0]["contenu"] == image_png()
-    assert fichiers.figures_reponse("Aucune source") == []
+    assert figures_reponse("Aucune source") == []
 
 
 def test_apercu_des_pages_citees_conserve_les_dessins_vectoriels(tmp_path, monkeypatch):
-    monkeypatch.setattr(fichiers, "DATA", tmp_path)
-    dossier = tmp_path / "manuels"
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    dossier = tmp_path / "documents"
     dossier.mkdir()
     with pymupdf.open() as pdf:
         page = pdf.new_page(width=200, height=200)
@@ -86,14 +92,14 @@ def test_apercu_des_pages_citees_conserve_les_dessins_vectoriels(tmp_path, monke
         "Procédure.\n\nSources consultées :\n"
         "- manuel.pdf, page 1\n- manuel.pdf, page 1\n- manuel.pdf, page 2"
     )
-    apercus = fichiers.figures_reponse(reponse)
+    apercus = figures_reponse(reponse)
     assert len(apercus) == 2
     assert apercus[0]["legende"] == "manuel.pdf, page 1 — aperçu du manuel"
     with Image.open(BytesIO(apercus[0]["contenu"])) as image:
         assert image.getpixel((image.width // 2, image.height // 2)) == (255, 0, 0)
     (tmp_path / "prive.pdf").write_bytes((dossier / "manuel.pdf").read_bytes())
     assert (
-        fichiers.figures_reponse(
+        figures_reponse(
             "\n\nSources consultées :\n- ../prive.pdf, page 1\n- manuel.pdf, page 0\n- manuel.pdf, page 999"
         )
         == []
@@ -105,21 +111,21 @@ def test_apercu_des_pages_citees_conserve_les_dessins_vectoriels(tmp_path, monke
 def test_icone_ou_figure_hors_reponse_remplacee_par_page_citee(
     tmp_path, monkeypatch, page_figure, citation
 ):
-    monkeypatch.setattr(fichiers, "DATA", tmp_path)
-    (tmp_path / "manuels").mkdir()
-    (tmp_path / "figures").mkdir()
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    (tmp_path / "documents").mkdir()
+    (tmp_path / "processed" / "figures").mkdir(parents=True)
     with pymupdf.open() as pdf:
         page = pdf.new_page(width=200, height=200)
         page.draw_rect((40, 40, 160, 160), color=(1, 0, 0), fill=(1, 0, 0))
         pdf.new_page(width=200, height=200)
-        pdf.save(tmp_path / "manuels" / "manuel.pdf")
+        pdf.save(tmp_path / "documents" / "manuel.pdf")
     # Même page : icône minuscule. Autre page : vraie figure, mais hors réponse.
     taille = (14, 14) if page_figure == 1 else (360, 260)
-    (tmp_path / "figures" / "capture.png").write_bytes(image_png(taille))
-    resultat = fichiers.figures_reponse(
+    (tmp_path / "processed" / "figures" / "capture.png").write_bytes(image_png(taille))
+    resultat = figures_reponse(
         f"Enregistrer le fichier ({citation}).\n\nSources consultées :\n"
         "- manuel.pdf, page 1\n- manuel.pdf, page 2\n"
-        f"- manuel.pdf, page {page_figure}, figure : figures/capture.png"
+        f"- manuel.pdf, page {page_figure}, figure : processed/figures/capture.png"
     )
     assert len(resultat) == 1
     assert resultat[0]["legende"] == "manuel.pdf, page 1 — aperçu du manuel"
@@ -149,12 +155,12 @@ def test_indexation_utilise_mcp_et_remonte_ses_erreurs(monkeypatch, erreur):
             assert nom == "documentation"
             yield Session()
 
-    monkeypatch.setattr(fichiers, "MultiServerMCPClient", Client)
+    monkeypatch.setattr(client, "MultiServerMCPClient", Client)
     if erreur:
         with pytest.raises(RuntimeError, match="Résultat MCP"):
-            asyncio.run(fichiers.indexer_manuels())
+            asyncio.run(client.indexer_manuels())
     else:
-        assert asyncio.run(fichiers.indexer_manuels()) == "Résultat MCP"
+        assert asyncio.run(client.indexer_manuels()) == "Résultat MCP"
 
 
 def test_groupe_erreurs_mcp_deplie_la_cause_sans_perdre_les_details():
@@ -166,7 +172,7 @@ def test_groupe_erreurs_mcp_deplie_la_cause_sans_perdre_les_details():
             ValueError("Détail utile"),
         ],
     )
-    message = fichiers.message_erreur(erreur)
+    message = client.message_erreur(erreur)
     assert "délai d'attente" in message
     assert "continuer côté serveur" in message
     assert message.count("Détail utile") == 1
@@ -174,7 +180,7 @@ def test_groupe_erreurs_mcp_deplie_la_cause_sans_perdre_les_details():
 
 
 def test_connexion_mcp_refusee_donne_la_commande_de_demarrage():
-    assert "uv run mcp_server.py" in fichiers.message_erreur(httpx.ConnectError(""))
+    assert "uv run maintidoc-mcp" in client.message_erreur(httpx.ConnectError(""))
 
 
 @pytest.mark.parametrize("expiration", [False, True])
@@ -186,11 +192,10 @@ def test_vrai_transport_mcp_et_expiration_de_la_connexion(
     from mcp.server.fastmcp import FastMCP
     from streamlit.testing.v1 import AppTest
 
-    import config
-    import stockage
+    from maintidoc.retrieval import vector_store
 
     monkeypatch.setattr(config, "DATA", tmp_path)
-    monkeypatch.setattr(stockage, "manuels_indexes", lambda: [])
+    monkeypatch.setattr(vector_store, "manuels_indexes", lambda: [])
 
     mcp = FastMCP("test-indexation", stateless_http=True, json_response=True)
 
@@ -216,24 +221,28 @@ def test_vrai_transport_mcp_et_expiration_de_la_connexion(
                         await tache
                     await asyncio.sleep(0.01)
             port = serveur.servers[0].sockets[0].getsockname()[1]
-            monkeypatch.setattr(fichiers, "MCP_URL", f"http://127.0.0.1:{port}/mcp")
+            monkeypatch.setattr(client, "MCP_URL", f"http://127.0.0.1:{port}/mcp")
             if expiration:
-                client_mcp = fichiers.MultiServerMCPClient
+                client_mcp = client.MultiServerMCPClient
 
                 def client_court(configuration):
                     configuration["documentation"]["sse_read_timeout"] = 0.02
                     return client_mcp(configuration)
 
-                monkeypatch.setattr(fichiers, "MultiServerMCPClient", client_court)
+                monkeypatch.setattr(client, "MultiServerMCPClient", client_court)
                 with pytest.raises(RuntimeError, match="délai d'attente") as erreur:
-                    await fichiers.indexer_manuels()
+                    await client.indexer_manuels()
                 assert "TaskGroup" not in str(erreur.value)
             else:
-                assert await fichiers.indexer_manuels() == "Indexation de test terminée"
+                assert await client.indexer_manuels() == "Indexation de test terminée"
 
             def verifier_interface():
                 app = AppTest.from_file(
-                    str(Path(__file__).resolve().parents[1] / "app.py"),
+                    str(
+                        Path(__file__).resolve().parents[1]
+                        / "clients"
+                        / "streamlit_app.py"
+                    ),
                     default_timeout=20,
                 ).run()
                 app.button(key="indexer").click().run()
@@ -259,7 +268,7 @@ def test_deux_clients_mcp_attendent_une_seule_indexation(monkeypatch):
     import uvicorn
     from mcp.server.fastmcp import FastMCP
 
-    import mcp_server
+    from maintidoc.mcp import tools
 
     terminer = threading.Event()
     calculs = []
@@ -273,9 +282,9 @@ def test_deux_clients_mcp_attendent_une_seule_indexation(monkeypatch):
     async def executer():
         clients = []
         deux_clients = asyncio.Event()
-        monkeypatch.setattr(mcp_server, "verrou_index", asyncio.Lock())
-        monkeypatch.setattr(mcp_server, "tache_indexation", None)
-        monkeypatch.setattr(mcp_server, "reconstruire_index", reconstruire)
+        monkeypatch.setattr(tools, "verrou_index", asyncio.Lock())
+        monkeypatch.setattr(tools, "tache_indexation", None)
+        monkeypatch.setattr(tools, "reconstruire_index", reconstruire)
         mcp = FastMCP("test-concurrence", stateless_http=True, json_response=True)
 
         @mcp.tool()
@@ -283,7 +292,7 @@ def test_deux_clients_mcp_attendent_une_seule_indexation(monkeypatch):
             clients.append("appel")
             if len(clients) == 2:
                 deux_clients.set()
-            return await mcp_server.indexer_manuels()
+            return await tools.indexer_manuels()
 
         serveur = uvicorn.Server(
             uvicorn.Config(
@@ -301,9 +310,9 @@ def test_deux_clients_mcp_attendent_une_seule_indexation(monkeypatch):
                         await tache
                     await asyncio.sleep(0.01)
             port = serveur.servers[0].sockets[0].getsockname()[1]
-            monkeypatch.setattr(fichiers, "MCP_URL", f"http://127.0.0.1:{port}/mcp")
-            premier = asyncio.create_task(fichiers.indexer_manuels())
-            second = asyncio.create_task(fichiers.indexer_manuels())
+            monkeypatch.setattr(client, "MCP_URL", f"http://127.0.0.1:{port}/mcp")
+            premier = asyncio.create_task(client.indexer_manuels())
+            second = asyncio.create_task(client.indexer_manuels())
             await asyncio.wait_for(deux_clients.wait(), timeout=5)
             assert not premier.done() and not second.done()
             terminer.set()

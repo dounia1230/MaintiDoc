@@ -1,0 +1,96 @@
+"""Nœuds du graphe : orchestrateur, agent garantie local et agent documentaire MCP."""
+
+from langchain.agents import create_agent
+from langchain.tools import tool
+
+from maintidoc.agents.garantie import consulter_garantie
+from maintidoc.agents.state import Etat, Routage
+from maintidoc.mcp import client
+from maintidoc.models.vlm import modele
+
+
+def creer_agent_garantie():
+    return create_agent(
+        model=modele(),
+        tools=[consulter_garantie],
+        system_prompt=(
+            "Tu es l'agent garantie du SAV. Réponds en français. "
+            "Si le numéro de série manque, demande-le sans inventer de numéro. "
+            "Sinon, appelle obligatoirement consulter_garantie et utilise exclusivement son résultat. "
+            "Donne le statut, les dates et la date de vérification. "
+            "Un numéro introuvable ne signifie pas que la garantie a expiré."
+        ),
+    )
+
+
+async def creer_agent_documentaire(photo_reference=""):
+    outil_distant = await client.outil_distant("rag_multimodal")
+
+    @tool(return_direct=True)
+    async def rag_multimodal(question: str):
+        """Rechercher dans les manuels et analyser la photo fournie, s'il y en a une."""
+        # La photo vient de l'utilisateur : le LLM ne choisit jamais sa référence.
+        return await outil_distant.ainvoke(
+            {
+                "question": question,
+                "photo_reference": photo_reference,
+            }
+        )
+
+    return create_agent(
+        model=modele(),
+        tools=[rag_multimodal],
+        system_prompt=(
+            "Tu es l'agent documentaire du SAV. Appelle obligatoirement rag_multimodal avec "
+            "la question complète. L'outil reçoit déjà la bonne référence photo si elle existe. "
+            "La réponse de l'outil sera transmise directement avec ses sources. "
+            "N'ajoute aucune connaissance technique personnelle. Si l'outil échoue, indique l'échec."
+        ),
+    )
+
+
+def creer_orchestrateur():
+    """Le routeur est construit une fois par graphe ; le nœud rend la main au retour."""
+    routeur = modele().with_structured_output(Routage, method="json_schema")
+
+    async def orchestrateur(etat: Etat):
+        # Au retour de l'agent, la réponse est déjà prête : on termine.
+        if etat.get("reponse"):
+            return {"destination": "fin"}
+        decision = await routeur.ainvoke(
+            [
+                (
+                    "system",
+                    "Classe la demande du SAV dans une seule catégorie. "
+                    "garantie : couverture, durée ou validité de garantie à partir d'un numéro de série. "
+                    "documentation : panne, voyant, pictogramme, fonctionnement ou manuel. "
+                    "La présence d'un numéro de série ne suffit pas à choisir garantie.",
+                ),
+                ("human", etat["question"]),
+            ]
+        )
+        return {"destination": decision.categorie}
+
+    return orchestrateur
+
+
+async def agent_garantie(etat: Etat):
+    agent = creer_agent_garantie()
+    resultat = await agent.ainvoke(
+        {"messages": [("human", etat["question"])]},
+        config={"recursion_limit": 12},
+    )
+    return {"reponse": resultat["messages"][-1].text}
+
+
+async def agent_documentaire(etat: Etat):
+    # Le serveur MCP n'est nécessaire que pour la branche documentaire.
+    agent = await creer_agent_documentaire(etat.get("photo_reference", ""))
+    question = etat["question"]
+    if etat.get("photo_reference"):
+        question += f"\nphoto_reference : {etat['photo_reference']}"
+    resultat = await agent.ainvoke(
+        {"messages": [("human", question)]},
+        config={"recursion_limit": 12},
+    )
+    return {"reponse": resultat["messages"][-1].text}

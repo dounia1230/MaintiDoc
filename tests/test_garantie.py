@@ -3,7 +3,7 @@ from datetime import datetime
 
 import pytest
 
-import garantie
+from maintidoc.agents import garantie
 
 
 @pytest.fixture

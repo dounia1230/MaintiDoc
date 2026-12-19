@@ -1,39 +1,28 @@
-"""Descriptions visuelles Ollama et embeddings CLIP calculés localement."""
+"""Modèle vision-langage local : génération des réponses et description des figures."""
 
 import base64
 import hashlib
 import json
-from functools import cache
 from io import BytesIO
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
 from PIL import Image
 
-from config import CLIP_CHECKPOINT, CLIP_MODEL, DATA, OLLAMA_URL, VISION_MODEL
+from maintidoc import config
+from maintidoc.config import CHAT_MODEL, OLLAMA_URL, VISION_MODEL
 
 
-@cache
-def modele_clip():
-    import open_clip
-
-    modele, _, preparation = open_clip.create_model_and_transforms(
-        CLIP_MODEL, pretrained=CLIP_CHECKPOINT, device="cpu"
+def modele():
+    return ChatOllama(
+        model=CHAT_MODEL,
+        base_url=OLLAMA_URL,
+        temperature=0,
+        reasoning=False,
+        num_ctx=8192,
+        num_predict=1500,
+        client_kwargs={"timeout": 180},
     )
-    modele.eval()
-    return modele, preparation
-
-
-def encoder_images(chemins):
-    import torch
-
-    modele, preparation = modele_clip()
-    images = []
-    for chemin in chemins:
-        with Image.open(chemin) as image:
-            images.append(preparation(image.convert("RGB")))
-    with torch.inference_mode():
-        return modele.encode_image(torch.stack(images), normalize=True).cpu().tolist()
 
 
 def decrire_image(chemin):
@@ -41,7 +30,7 @@ def decrire_image(chemin):
     cle = hashlib.sha256(
         b"description-v1:" + VISION_MODEL.encode() + contenu
     ).hexdigest()
-    fichier = DATA / "descriptions" / f"{cle}.json"
+    fichier = config.dossier("descriptions") / f"{cle}.json"
     if fichier.exists():
         return json.loads(fichier.read_text(encoding="utf-8"))["description"]
 

@@ -6,13 +6,14 @@ from types import SimpleNamespace
 
 from PIL import Image
 
-import vision
+from maintidoc import config
+from maintidoc.models import vlm
 
 
 def test_description_utilise_les_pixels_et_le_cache(monkeypatch, tmp_path):
     chemin = tmp_path / "figure.png"
     Image.new("RGB", (12, 12), "red").save(chemin)
-    monkeypatch.setattr(vision, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DATA", tmp_path)
     appels = []
 
     class ModeleSimule:
@@ -25,10 +26,10 @@ def test_description_utilise_les_pixels_et_le_cache(monkeypatch, tmp_path):
                 appels.append(image.getpixel((0, 0)))
             return SimpleNamespace(text="Un carré rouge.")
 
-    monkeypatch.setattr(vision, "ChatOllama", ModeleSimule)
-    assert vision.decrire_image(chemin) == "Un carré rouge."
-    assert vision.decrire_image(chemin) == "Un carré rouge."
+    monkeypatch.setattr(vlm, "ChatOllama", ModeleSimule)
+    assert vlm.decrire_image(chemin) == "Un carré rouge."
+    assert vlm.decrire_image(chemin) == "Un carré rouge."
     assert appels == [(255, 0, 0)]
     Image.new("RGB", (12, 12), "blue").save(chemin)
-    vision.decrire_image(chemin)
+    vlm.decrire_image(chemin)
     assert appels[-1] == (0, 0, 255) and len(appels) == 2

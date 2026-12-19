@@ -8,24 +8,25 @@ from PIL import Image
 from qdrant_client.http.exceptions import ResponseHandlingException
 from streamlit.testing.v1 import AppTest
 
-import fichiers
-import orchestrateur
-import stockage
+from maintidoc import config
+from maintidoc.agents import graph
+from maintidoc.mcp import client
+from maintidoc.retrieval import vector_store
 
-APP = Path(__file__).resolve().parents[1] / "app.py"
+APP = Path(__file__).resolve().parents[1] / "clients" / "streamlit_app.py"
 REPONSE = (
     "Voir manuel.pdf, page 2.\n\nSources consultées :\n"
-    "- manuel.pdf, page 2, figure : figures/voyant.png"
+    "- manuel.pdf, page 2, figure : processed/figures/voyant.png"
 )
 
 
 @pytest.fixture
 def interface(monkeypatch, tmp_path):
-    figures = tmp_path / "figures"
-    figures.mkdir()
+    figures = tmp_path / "processed" / "figures"
+    figures.mkdir(parents=True)
     Image.new("RGB", (160, 120), "blue").save(figures / "voyant.png")
-    monkeypatch.setattr(fichiers, "DATA", tmp_path)
-    monkeypatch.setattr(stockage, "manuels_indexes", lambda: [])
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(vector_store, "manuels_indexes", lambda: [])
     appels = []
 
     class GrapheSimule:
@@ -43,7 +44,7 @@ def interface(monkeypatch, tmp_path):
             yield {"agent_documentaire": {"reponse": reponse}}
             yield {"orchestrateur": {"destination": "fin"}}
 
-    monkeypatch.setattr(orchestrateur, "construire_graphe", GrapheSimule)
+    monkeypatch.setattr(graph, "construire_graphe", GrapheSimule)
     return AppTest.from_file(str(APP), default_timeout=20).run(), appels
 
 
@@ -60,7 +61,7 @@ def test_question_texte_affiche_une_figure_du_manuel(interface):
     assert not app.chat_message[0].image
     assert app.chat_message[-1].markdown[0].value == REPONSE
     assert app.session_state.messages[-1]["figures"][0]["legende"] == (
-        "manuel.pdf, page 2 — figure : figures/voyant.png"
+        "manuel.pdf, page 2 — figure : processed/figures/voyant.png"
     )
     assert len(app.chat_message[-1].image) == 1
     assert app.chat_message[-1].caption[0].value == (
@@ -97,27 +98,27 @@ def test_import_pdf_indexation_et_erreur_recuperable(interface, monkeypatch):
         pdf.new_page().insert_text((40, 40), "Manuel de test")
         contenu = pdf.tobytes()
     app.file_uploader[0].upload("manuel.pdf", contenu, "application/pdf").run()
-    assert not list((fichiers.DATA / "manuels").glob("*.pdf"))
+    assert not list(config.dossier("documents").glob("*.pdf"))
     assert not appels
 
     async def echec():
-        [manuel] = (fichiers.DATA / "manuels").glob("*.pdf")
+        [manuel] = config.dossier("documents").glob("*.pdf")
         assert manuel.read_bytes() == contenu
         raise RuntimeError("Ollama indisponible")
 
-    monkeypatch.setattr(fichiers, "indexer_manuels", echec)
+    monkeypatch.setattr(client, "indexer_manuels", echec)
     app.button(key="indexer").click().run()
     assert not app.exception
     assert "Ollama indisponible" in app.error[0].value
     assert app.session_state["import_pdf"]
 
     async def indexer():
-        manuels.append(next((fichiers.DATA / "manuels").glob("*.pdf")).name)
+        manuels.append(next(config.dossier("documents").glob("*.pdf")).name)
         return "Indexation terminée : 1 passage et 0 figure."
 
     manuels = []
-    monkeypatch.setattr(stockage, "manuels_indexes", lambda: manuels)
-    monkeypatch.setattr(fichiers, "indexer_manuels", indexer)
+    monkeypatch.setattr(vector_store, "manuels_indexes", lambda: manuels)
+    monkeypatch.setattr(client, "indexer_manuels", indexer)
     app.button(key="indexer").click().run()
     assert not app.exception
     assert "Indexation terminée" in app.success[0].value
@@ -133,7 +134,7 @@ def test_pdf_invalide_empeche_indexation(interface, monkeypatch):
     async def indexer():
         appels.append("indexation")
 
-    monkeypatch.setattr(fichiers, "indexer_manuels", indexer)
+    monkeypatch.setattr(client, "indexer_manuels", indexer)
     app.file_uploader[0].upload("invalide.pdf", b"invalide", "application/pdf").run()
     app.button(key="indexer").click().run()
     assert not app.exception
@@ -147,7 +148,7 @@ def test_liste_indisponible_ne_bloque_pas_streamlit(interface, monkeypatch):
     def qdrant_indisponible():
         raise ResponseHandlingException(ConnectionError("Qdrant indisponible"))
 
-    monkeypatch.setattr(stockage, "manuels_indexes", qdrant_indisponible)
+    monkeypatch.setattr(vector_store, "manuels_indexes", qdrant_indisponible)
     app.run()
     assert not app.exception
     assert app.chat_input
@@ -162,7 +163,7 @@ def test_indexation_affiche_la_cause_du_groupe_erreurs(interface, monkeypatch):
     async def indexer():
         raise ExceptionGroup("TaskGroup", [httpx.ConnectError("")])
 
-    monkeypatch.setattr(fichiers, "indexer_manuels", indexer)
+    monkeypatch.setattr(client, "indexer_manuels", indexer)
     app.button(key="indexer").click().run()
     assert not app.exception
     assert "Serveur MCP injoignable" in app.error[0].value

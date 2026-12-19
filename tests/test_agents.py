@@ -3,7 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import agents
+from maintidoc.agents import nodes
+from maintidoc.mcp import client
 
 
 @pytest.mark.parametrize("photo", ["", "img_px200_01"])
@@ -24,14 +25,14 @@ def test_photo_transmise_sans_etre_inventee(monkeypatch, photo):
         async def get_tools(self):
             return [OutilDistant()]
 
-    monkeypatch.setattr(agents, "MultiServerMCPClient", ClientSimule)
-    monkeypatch.setattr(agents, "modele", lambda: None)
+    monkeypatch.setattr(client, "MultiServerMCPClient", ClientSimule)
+    monkeypatch.setattr(nodes, "modele", lambda: None)
     monkeypatch.setattr(
-        agents, "create_agent", lambda **params: SimpleNamespace(**params)
+        nodes, "create_agent", lambda **params: SimpleNamespace(**params)
     )
 
     async def executer():
-        agent = await agents.creer_agent_documentaire(photo)
+        agent = await nodes.creer_agent_documentaire(photo)
         assert set(agent.tools[0].args) == {"question"}
         return await agent.tools[0].ainvoke({"question": "Que signifie E02 ?"})
 
