@@ -9,7 +9,14 @@ from functools import lru_cache
 import snowballstemmer
 from langchain_core.documents import Document
 
+from maintidoc import config
 from maintidoc.embeddings.text_encoder import embeddings
+from maintidoc.retrieval.fusion import fusion_rrf
+from maintidoc.retrieval.reranker import noter
+
+# Avec RRF ou reranker : 20 pages candidates, comme pour l'évaluation du reranker.
+NOMBRE_CANDIDATS = 20
+LONGUEUR_RERANKER = 2000
 
 MOTS_VIDES = set(
     "a au aux avec ce ces comment dans de des du elle en est et fait il ils je la le "
@@ -101,24 +108,29 @@ def rechercher_passages(base, question, reformulation="", droits=None):
         documents = [doc for doc in documents if doc.metadata["source"] in sources]
         # Le modèle sert à choisir le manuel, pas à privilégier sa page de couverture.
         requete.difference_update(mots(" ".join(sources)))
-    semantiques = base.proches(
-        embeddings().get_query_embedding(question), sources=sources, droits=droits
-    )
-
+    vecteur = embeddings().get_query_embedding(question)
     termes = [Counter(mots(doc.page_content)) for doc in documents]
     titres = [
         set(mots("\n".join(doc.page_content.splitlines()[:5]))) for doc in documents
     ]
     scores = scores_bm25(requete, termes, titres)
-    lexicaux = [
+    ordre_lexical = [
         documents[i]
-        for i in sorted(range(len(documents)), key=lambda i: -scores[i])[:3]
+        for i in sorted(range(len(documents)), key=lambda i: -scores[i])
         if scores[i] > 0
     ]
+    if config.RECHERCHE_RRF or config.RECHERCHE_RERANKER:
+        semantiques = base.proches(
+            vecteur, nombre=NOMBRE_CANDIDATS, sources=sources, droits=droits
+        )
+        ancres = ancres_classees(question, ordre_lexical, semantiques, pages_indexees)
+    else:
+        semantiques = base.proches(vecteur, sources=sources, droits=droits)
+        ancres = ordre_lexical[:3] + semantiques
 
     # Conserver les étapes qui continuent sur les deux pages suivantes.
     resultat, pages = [], set()
-    for ancre in lexicaux + semantiques:
+    for ancre in ancres:
         source, page = ancre.metadata["source"], ancre.metadata["page"]
         # Une page commençant à l'étape 4 ne doit pas perdre les étapes précédentes.
         texte_page = pages_indexees[(source, page)].page_content
@@ -163,6 +175,35 @@ def figures_par_texte(figures, vecteur, sources, droits=None, nombre=2):
         vecteur, nombre=nombre * 3, sources=sources, droits=droits
     )
     return [figure for figure in candidates if assez_grande(figure)][:nombre]
+
+
+def ancres_classees(question, lexicaux, semantiques, pages_indexees):
+    """Pages d'ancrage : fusion RRF des deux classements, puis reranker, selon réglages."""
+
+    def cle(document):
+        return (document.metadata["source"], document.metadata["page"])
+
+    pages_lexicales = list(dict.fromkeys(cle(d) for d in lexicaux))
+    pages_semantiques = list(dict.fromkeys(cle(d) for d in semantiques))
+    if config.RECHERCHE_RRF:
+        noms = {f"{s}|{p}": (s, p) for s, p in pages_lexicales + pages_semantiques}
+        ordre = [
+            noms[nom]
+            for nom in fusion_rrf(
+                [
+                    [f"{s}|{p}" for s, p in pages_lexicales[:NOMBRE_CANDIDATS]],
+                    [f"{s}|{p}" for s, p in pages_semantiques],
+                ]
+            )
+        ]
+    else:
+        ordre = list(dict.fromkeys(pages_lexicales[:3] + pages_semantiques))
+    candidats = [pages_indexees[page] for page in ordre[:NOMBRE_CANDIDATS]]
+    if config.RECHERCHE_RERANKER and candidats:
+        notes = noter(question, [c.page_content[:LONGUEUR_RERANKER] for c in candidats])
+        # Tri stable : à note égale, l'ordre précédent est conservé.
+        candidats = [c for _, c in sorted(zip(notes, candidats), key=lambda n: -n[0])]
+    return candidats
 
 
 def figures_des_pages(figures, documents):

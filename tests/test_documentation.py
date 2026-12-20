@@ -753,3 +753,61 @@ def test_extraction_developpe_les_ligatures(bases, tmp_path):
         pdf.save(manuel)
     (texte,) = pdf_parser.extraire_pdf(manuel)
     assert "fiche de configuration du flotteur est efficace" in texte.text
+
+
+def pages_garniture(textes, etat):
+    etat["version"] = "ancienne"
+    textes.ajouter(
+        [
+            noeud("Garniture mécanique : description générale du joint.", page=5),
+            noeud("Garniture mécanique garniture : liste des pièces.", page=20),
+            noeud("Remplacer la garniture : déposer le moteur, puis la roue.", page=40),
+        ]
+    )
+
+
+def test_sans_reglage_ni_rrf_ni_reranker(bases, monkeypatch):
+    textes, _, etat, _ = bases
+    pages_garniture(textes, etat)
+
+    def interdit(*args):
+        raise AssertionError("reranker appelé sans réglage")
+
+    monkeypatch.setattr(retriever, "noter", interdit)
+    assert rechercher_passages(textes, "Comment remplacer la garniture ?")
+
+
+def test_rrf_puis_reranker_choisissent_les_pages_d_ancrage(bases, monkeypatch):
+    textes, _, etat, _ = bases
+    pages_garniture(textes, etat)
+    monkeypatch.setattr(config, "RECHERCHE_RRF", True)
+    monkeypatch.setattr(config, "RECHERCHE_RERANKER", True)
+    notes = []
+
+    def noter(question, passages):
+        notes.append(len(passages))
+        return [0.9 if "déposer le moteur" in p else 0.1 for p in passages]
+
+    monkeypatch.setattr(retriever, "noter", noter)
+    resultat = rechercher_passages(textes, "Comment remplacer la garniture ?")
+    # Le reranker place la procédure en tête, même si BM25 préférait la page 20.
+    assert resultat[0].metadata["page"] == 40
+    assert notes == [3]
+
+
+def test_rrf_seule_fusionne_lexical_et_semantique(bases, monkeypatch):
+    textes, _, etat, _ = bases
+    pages_garniture(textes, etat)
+    monkeypatch.setattr(config, "RECHERCHE_RRF", True)
+    page_40 = next(d for d in textes.documents() if d.metadata["page"] == 40)
+    nombres = []
+
+    def proches(vecteur, nombre=6, sources=None, droits=None):
+        nombres.append(nombre)
+        return [page_40]
+
+    monkeypatch.setattr(textes, "proches", proches)
+    resultat = rechercher_passages(textes, "garniture garniture")
+    assert nombres == [retriever.NOMBRE_CANDIDATS]
+    # Seule la page 40 est classée par les deux recherches : RRF la met en tête.
+    assert resultat[0].metadata["page"] == 40

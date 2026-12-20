@@ -27,6 +27,16 @@ MAINTENANCE_MCP_URL = os.getenv("MAINTENANCE_MCP_URL", "http://127.0.0.1:24002/m
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8010")
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
 LONGUEUR_MAX_QUESTION = 2000
+
+
+def _active(nom: str) -> bool:
+    return os.getenv(nom, "0").strip().lower() in {"1", "true", "oui", "yes"}
+
+
+# Recherche du RAG : fusion RRF de BM25 et BGE-M3, puis reranker (RERANKER_MODEL,
+# modèle de base ou dossier d'une version adaptée). Désactivés par défaut.
+RECHERCHE_RRF = _active("RECHERCHE_RRF")
+RECHERCHE_RERANKER = _active("RECHERCHE_RERANKER")
 # OCR local des pages scannées : Tesseract intégré à PyMuPDF, langues séparées par +.
 OCR_LANGUES = os.getenv("OCR_LANGUES", "fra+eng")
 OCR_DPI = int(os.getenv("OCR_DPI", "300"))
