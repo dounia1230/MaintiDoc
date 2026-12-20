@@ -736,3 +736,20 @@ def test_figure_sur_la_page_pas_de_recherche_texte_image(bases, monkeypatch):
     assert [s["image"] for s in resultat["sources"] if s["type"] == "figure"] == [
         "p12.png"
     ]
+
+
+def test_extraction_developpe_les_ligatures(bases, tmp_path):
+    manuel = tmp_path / "ligatures.pdf"
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        ecrivain = pymupdf.TextWriter(page.rect)
+        ecrivain.append(
+            (40, 60),
+            "La \ufb01che de con\ufb01guration du \ufb02otteur est e\ufb03cace.",
+            pymupdf.Font("helv"),
+            11,
+        )
+        ecrivain.write_text(page)
+        pdf.save(manuel)
+    (texte,) = pdf_parser.extraire_pdf(manuel)
+    assert "fiche de configuration du flotteur est efficace" in texte.text

@@ -12,6 +12,23 @@ from maintidoc import config
 from maintidoc.ingestion.chunking import decouper
 from maintidoc.ingestion.image_extractor import extraire_figures
 
+# Glyphes de ligature (ﬁ, ﬂ…) : développés pour que « ﬁche » se cherche comme « fiche ».
+LIGATURES = str.maketrans(
+    {
+        "\ufb00": "ff",
+        "\ufb01": "fi",
+        "\ufb02": "fl",
+        "\ufb03": "ffi",
+        "\ufb04": "ffl",
+        "\ufb05": "st",
+        "\ufb06": "st",
+    }
+)
+
+
+def sans_ligatures(texte: str) -> str:
+    return texte.translate(LIGATURES)
+
 
 def markdown_tableau(lignes):
     def ligne(cellules):
@@ -40,7 +57,7 @@ def extraire_tableaux(page, metadata, nom_pdf):
         page.find_tables(strategy="lines_strict", use_layout=False).tables,
         start=1,
     ):
-        lignes = tableau.extract()
+        lignes = [[sans_ligatures(c) if c else c for c in r] for r in tableau.extract()]
         if not lignes or not lignes[0]:
             continue
         # Le détecteur peut ajouter une colonne de séparation entièrement vide.
@@ -97,7 +114,7 @@ def texte_ocr(page) -> str:
         full=True,
         tessdata=str(dossier),
     )
-    return page.get_text(textpage=texte).strip()
+    return sans_ligatures(page.get_text(textpage=texte)).strip()
 
 
 def extraire_pdf(pdf: Path) -> list:
@@ -111,7 +128,7 @@ def extraire_pdf(pdf: Path) -> list:
     with pymupdf.open(pdf) as manuel:
         for numero, page in enumerate(manuel, start=1):
             metadata = {"source": pdf.name, "page": numero, "type": "texte"}
-            texte = pages[numero - 1].text.strip()
+            texte = sans_ligatures(pages[numero - 1].text).strip()
             metadata_texte = metadata
             if len(texte) < OCR_MIN_CARACTERES:
                 try:
