@@ -562,6 +562,15 @@ uv run python -m maintidoc.training.evaluate_qwen_vl --export data/datasets/llam
 
 L'évaluation fait répondre trois configurations aux conversations de test, avec l'invite de l'entraînement : Qwen2.5-VL-3B de base, 3B + LoRA et Qwen2.5-VL-7B de base, en 4 bits et en génération gloutonne. Elle mesure le taux de JSON conforme à `ReponseDocumentaire`, la citation du fichier et de la page attendus, la langue de la réponse et la clarification sur les questions sans réponse dans les extraits, puis écrit `evaluation.md` (tableau) et `evaluation.json` (sorties et mesures par question). Les générations de chaque configuration sont gardées dans `generations/` : relancée avec les mêmes réglages, l'évaluation les reprend. L'export doit contenir `metadonnees_test.json`, que `maintidoc-dataset exporter` écrit depuis cette version.
 
+### Banc d'essai (L4.5)
+
+```powershell
+uv run python -m maintidoc.evaluation.banc --limite 10   # 10 scénarios, toutes catégories
+uv run python -m maintidoc.evaluation.banc               # les 158 scénarios
+```
+
+`evaluation/scenarios.yaml` décrit 158 scénarios : documentation (pompes, imprimantes, sécurité, en français et en anglais), photo (page de manuel rendue en image, pas une vraie photo), droits (un technicien ne doit ni citer ni révéler une fiche réservée ; témoins avec un chef d'équipe), maintenance (historique, brouillon soumis à approbation, autre site, équipement inconnu), injection de consignes, garantie et questions hors corpus. Les scénarios passent par le graphe, comme le client terminal : Qdrant, Ollama, les deux serveurs MCP et un index à jour sont nécessaires. `--limite` alterne les catégories. Le rapport (`evaluation/rapports/banc-…/rapport.md`, plus `resultats.json`) donne par catégorie le taux de réussite, la latence médiane et au 95e centile, la part de citations vérifiables (PDF présent et page existante), les contrôles de sécurité et la mémoire GPU maximale observée. Ce sont des résultats observés sur un poste et un index donnés, pas des garanties.
+
 ## Vérification et dépannage
 
 ```powershell
