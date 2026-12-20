@@ -28,6 +28,32 @@ MOTS_MIN = 30
 COTE_MIN_FIGURE = 40
 SEUIL_QUASI_DOUBLON = 0.95
 ORDRE_TYPES = ("texte", "figure", "tableau")
+# Priorités de la consigne : maintenance, démontage et remontage, couples de serrage,
+# dépannage et sécurité d'abord ; pour le guide ET-2850, les pages 12-19, 51-66 et
+# 157-272. Wi-Fi, pilotes et numérisation : 10 % des éléments au plus.
+THEMES_PRIORITAIRES = re.compile(
+    r"entretien|maintenance|d[ée]montage|remontage|d[ée]monter|remonter|couple|serrage"
+    r"|\bN\.?m\b|d[ée]pannage|\bpannes?\b|(?<!par )d[ée]fauts?\b|anomalie|s[ée]curit[ée]"
+    r"|consign|danger|avertissement|garniture|roulement|vidange|lubrifi|fuite|bourrage"
+    r"|nettoy|troubleshoot|safety|tightening|torque|disassembl|reassembl",
+    re.IGNORECASE,
+)
+THEMES_PLAFONNES = re.compile(
+    r"wi-?fi|sans fil|wireless|pilote|driver|num[ée]ris|scann|\bscan\b|epson connect"
+    r"|smartphone|\bssid\b|\bwps\b|routeur|router|point d'acc[èe]s|access point",
+    re.IGNORECASE,
+)
+PART_MAX_PLAFONNES = 0.10
+# Jeux d'adaptation : seulement les documents lisibles par tous les comptes. Un modèle
+# entraîné sur un document réservé pourrait en restituer le contenu à un technicien.
+DROITS_JEU = ["technicien"]
+
+
+def lisible_par_tous(element: Document) -> bool:
+    return element.metadata.get("droits_acces", "technicien") in DROITS_JEU
+
+
+PAGES_PRIORITAIRES = {"epson_et2850_guide_fr*": ((12, 19), (51, 66), (157, 272))}
 
 SYSTEME_GENERATION = (
     "Tu prépares des données d'entraînement pour un assistant de maintenance bilingue. "
@@ -134,9 +160,16 @@ def groupes_quasi_doublons(
 
 
 def parties_par_page(
-    elements: list[Document], groupes: dict[str, str]
+    elements: list[Document],
+    groupes: dict[str, str],
+    ancrees: dict[tuple[str, int], str] | None = None,
 ) -> dict[tuple[str, int], str]:
-    """Partie de chaque page ; les pages qui partagent des quasi-doublons vont ensemble."""
+    """Partie de chaque page ; les pages qui partagent des quasi-doublons vont ensemble.
+
+    ancrees fixe la partie des pages qui ont déjà des exemples : elles la gardent, et
+    les autres pages de leur ensemble la prennent, pour ne jamais modifier un exemple.
+    """
+    ancrees = ancrees or {}
 
     def nom(page):
         return f"{page[0]}:{page[1]}"
@@ -156,7 +189,32 @@ def parties_par_page(
             # La page canonique d'un ensemble est la plus petite « fichier:page ».
             canonique, autre = sorted((a, b), key=nom)
             parents[autre] = canonique
-    return {page: partie(*_racine(parents, page)) for page in parents}
+    racines = {page: _racine(parents, page) for page in parents}
+    partie_ancree = {}
+    for page in sorted(ancrees, key=nom):
+        if page in racines:
+            partie_ancree.setdefault(racines[page], ancrees[page])
+    return {
+        page: ancrees.get(page) or partie_ancree.get(racine) or partie(*racine)
+        for page, racine in racines.items()
+    }
+
+
+def priorite(element: Document) -> int:
+    """Pages prioritaires du guide (2 points), thème prioritaire (1 point)."""
+    meta = element.metadata
+    source = meta["source"].lower()
+    score = 0
+    for motif, plages in PAGES_PRIORITAIRES.items():
+        if fnmatch(source, motif) and any(a <= meta["page"] <= b for a, b in plages):
+            score += 2
+    if THEMES_PRIORITAIRES.search(element.page_content):
+        score += 1
+    return score
+
+
+def plafonne(element: Document) -> bool:
+    return bool(THEMES_PLAFONNES.search(element.page_content))
 
 
 def _exclu(element: Document) -> bool:
@@ -203,6 +261,8 @@ def selectionner(
             (e for e in candidats if e.metadata["type"] == type_), key=cle_element
         )
         generateur.shuffle(du_type)
+        # Tri stable : l'ordre aléatoire départage les éléments de même priorité.
+        du_type.sort(key=lambda e: -priorite(e))
         par_type[type_] = du_type
 
     quotas = {"texte": round(nombre * 0.6), "figure": round(nombre * 0.3)}
@@ -217,6 +277,7 @@ def selectionner(
                 quotas[ORDRE_TYPES[(i + 1) % len(ORDRE_TYPES)]] += exces
 
     choisis = []
+    plafond, nombre_plafonnes = int(nombre * PART_MAX_PLAFONNES), 0
     for type_ in ORDRE_TYPES:
         retenus, cles_retenues, pages = [], set(), set()
         # Premier passage en pages distinctes, second passage pour compléter.
@@ -232,6 +293,10 @@ def selectionner(
                     continue
                 if distinctes and page in pages:
                     continue
+                if plafonne(element):
+                    if nombre_plafonnes >= plafond:
+                        continue
+                    nombre_plafonnes += 1
                 retenus.append(element)
                 cles_retenues.add(cle)
                 pris.add(groupe(element))
@@ -332,29 +397,15 @@ def generer_lot(
 ) -> dict[str, int]:
     """Ajoute des exemples au fichier, élément par élément, pour pouvoir reprendre."""
     groupes = groupes_quasi_doublons(elements, vecteurs)
-    parties = parties_par_page(elements, groupes)
     chemin = chemin_exemples()
     exemples = lire_exemples(chemin)
-
-    # Les groupes changent avec le corpus : les exemples existants suivent.
-    par_cle = {cle_element(e): e for e in elements}
-    modifiees, change = 0, False
+    # Les exemples existants ne sont jamais modifiés : leur partie sert d'ancre, et les
+    # nouvelles pages qui leur sont quasi identiques rejoignent la même partie.
+    ancrees = {}
     for exemple in exemples:
-        element = par_cle.get(exemple["element"])
-        if element is None:
-            continue
-        nouvelle = parties[(element.metadata["source"], element.metadata["page"])]
-        groupe = groupes[exemple["element"]]
-        if exemple["split"] != nouvelle:
-            exemple["split"] = nouvelle
-            modifiees += 1
-        if exemple.get("groupe") != groupe:
-            exemple["groupe"] = groupe
-            change = True
-    if modifiees or change:
-        ecrire_exemples(chemin, exemples)
-    if modifiees:
-        suivi(f"{modifiees} exemples changent de partie (quasi-doublons).")
+        citation = exemple["citation"]
+        ancrees.setdefault((citation["fichier"], citation["page"]), exemple["split"])
+    parties = parties_par_page(elements, groupes, ancrees)
 
     deja = {exemple["element"] for exemple in exemples}
     # Le nombre est un objectif : relancer la même commande reprend le lot.
@@ -368,12 +419,7 @@ def generer_lot(
     choisis = selectionner(
         elements, motifs, max(0, nombre - len(existants)), deja, groupes
     )
-    bilan = {
-        "elements": len(choisis),
-        "exemples": 0,
-        "ignores": 0,
-        "parties_modifiees": modifiees,
-    }
+    bilan = {"elements": len(choisis), "exemples": 0, "ignores": 0}
     for numero, element in enumerate(choisis, start=1):
         questions = generer_questions(element)
         if questions is None:

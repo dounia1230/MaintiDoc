@@ -94,6 +94,11 @@ class FausseBase:
     def __init__(self, proches):
         self.resultats, self.appels = proches, []
 
-    def proches(self, vecteur, nombre=6, sources=None):
+    def proches(self, vecteur, nombre=6, sources=None, droits=None):
         self.appels.append(nombre)
-        return self.resultats
+        self.droits = droits
+        return [
+            r
+            for r in self.resultats
+            if droits is None or r.metadata.get("droits_acces", "technicien") in droits
+        ]

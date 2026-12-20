@@ -46,6 +46,33 @@ def test_cli_generer_enchaine_questions_negatifs_et_journal(commande):
     assert ecartes and {e["raison"] for e in ecartes} == {"score"}
 
 
+def test_cli_jeu_limite_aux_documents_lisibles_par_tous(commande):
+    """Un document réservé ne doit pas finir dans un jeu d'entraînement."""
+    reserve = element(
+        "Remplissez le réservoir noir : procédure interne " * 8,
+        page=7,
+        source="epson_fiche_interne.pdf",
+        droits_acces="chef_equipe",
+    )
+    publics = [element("Remplissez le réservoir noir " * 8, page=3)] + [
+        element(f"autre sujet {i} " * 20, page=20 + i) for i in range(8)
+    ]
+    base = FausseBase(publics[1:] + [reserve])
+    tous = publics + [reserve]
+    base.documents_et_vecteurs = lambda: list(zip(tous, vecteurs_distincts(len(tous))))
+    commande.setattr(cli, "base_documentaire", lambda: base)
+    simuler_modele(commande, [BONNES] * 2)
+    cli.main(
+        ["generer", "--famille", "imprimante", "--source", "epson*", "--elements", "2"]
+    )
+    exemples = dataset.lire_exemples(dataset.chemin_exemples())
+    assert exemples and base.droits == ["technicien"]
+    textes = [e["positif"]["texte"] for e in exemples] + [
+        n["texte"] for e in exemples for n in e["negatifs"]
+    ]
+    assert not any("procédure interne" in texte for texte in textes)
+
+
 def test_cli_sans_index_actif_message_clair(commande):
     commande.setattr(cli, "etat_index", lambda: None)
     with pytest.raises(SystemExit, match="maintidoc-index"):

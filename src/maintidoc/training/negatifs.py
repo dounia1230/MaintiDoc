@@ -18,7 +18,7 @@ from maintidoc.embeddings.text_encoder import embeddings
 from maintidoc.retrieval.fusion import fusion_rrf
 from maintidoc.retrieval.reranker import noter
 from maintidoc.retrieval.retriever import mots, scores_bm25
-from maintidoc.training.dataset import cle_element, parties_par_page
+from maintidoc.training.dataset import DROITS_JEU, cle_element, parties_par_page
 
 NOMBRE_CANDIDATS = 20
 RANG_MIN = 4
@@ -67,7 +67,7 @@ def candidats(
         lexicaux.append(cle)
     denses = []
     for document in base.proches(
-        embeddings().get_query_embedding(question), nombre=nombre
+        embeddings().get_query_embedding(question), nombre=nombre, droits=DROITS_JEU
     ):
         cle = cle_element(document)
         documents.setdefault(cle, document)

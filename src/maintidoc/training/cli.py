@@ -17,6 +17,7 @@ from maintidoc.training.dataset import (
     generer_lot,
     groupes_quasi_doublons,
     lire_exemples,
+    lisible_par_tous,
 )
 from maintidoc.training.negatifs import (
     ajouter_ecartes,
@@ -96,7 +97,11 @@ def _lire_index():
     etat = etat_index()
     if etat is None:
         raise ValueError("Aucun index actif : lancez d'abord uv run maintidoc-index.")
-    paires = base_documentaire().documents_et_vecteurs()
+    paires = [
+        (element, vecteur)
+        for element, vecteur in base_documentaire().documents_et_vecteurs()
+        if lisible_par_tous(element)
+    ]
     elements = [element for element, _ in paires]
     vecteurs = [vecteur for _, vecteur in paires]
     return etat, elements, vecteurs, groupes_quasi_doublons(elements, vecteurs)
@@ -128,8 +133,7 @@ def _executer(arguments) -> None:
         completes = _completer(elements, groupes)
         print(
             f"Éléments : {bilan['elements']} · exemples ajoutés : {bilan['exemples']} · "
-            f"ignorés : {bilan['ignores']} · changements de partie : "
-            f"{bilan['parties_modifiees']} · négatifs calculés : {completes}"
+            f"ignorés : {bilan['ignores']} · négatifs calculés : {completes}"
         )
     elif arguments.commande == "negatifs":
         _, elements, _, groupes = _lire_index()

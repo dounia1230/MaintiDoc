@@ -174,12 +174,7 @@ def test_generer_lot_ecrit_les_champs_et_reprend(monkeypatch, donnees):
             suivi=lambda m: None,
         )
 
-    assert lancer() == {
-        "elements": 2,
-        "exemples": 6,
-        "ignores": 0,
-        "parties_modifiees": 0,
-    }
+    assert lancer() == {"elements": 2, "exemples": 6, "ignores": 0}
     exemples = dataset.lire_exemples(dataset.chemin_exemples())
     texte = next(e for e in exemples if e["type"] == "texte" and e["langue"] == "en")
     assert texte["id"] == f"{texte['element']}_en1"
@@ -196,48 +191,87 @@ def test_generer_lot_ecrit_les_champs_et_reprend(monkeypatch, donnees):
     assert sorted(
         e["id"][-3:] for e in exemples if e["element"] == texte["element"]
     ) == ["en1", "fr1", "fr2"]
-    assert lancer() == {
-        "elements": 0,
-        "exemples": 0,
-        "ignores": 0,
-        "parties_modifiees": 0,
-    }
+    assert lancer() == {"elements": 0, "exemples": 0, "ignores": 0}
     assert len(dataset.lire_exemples(dataset.chemin_exemples())) == 6
 
 
-def test_generer_lot_recalcule_parties_et_groupes_des_exemples_existants(
-    monkeypatch, donnees
-):
+def test_generer_lot_ne_modifie_pas_les_exemples_existants(monkeypatch, donnees):
+    """Les exemples existants restent intacts ; leurs quasi-doublons suivent leur partie."""
     simuler_modele(monkeypatch, [BONNES, BONNES])
     p, q = pages_de_parties_differentes("epson_guide.pdf")
-    elements = [
-        element("pictogramme " * 40, page=p),
-        element("pictogramme bis " * 20, page=q),
-    ]
+    canonique = min(p, q, key=lambda page: f"epson_guide.pdf:{page}")
+    existante = q if canonique == p else p
+    ancien = element("pictogramme " * 40, page=existante)
     dataset.generer_lot(
-        elements,
-        vecteurs_distincts(2),
-        "imprimante",
-        ["epson*"],
-        2,
-        "v1",
-        suivi=lambda m: None,
+        [ancien], [[1.0, 0.0]], "imprimante", ["epson*"], 1, "v1", suivi=lambda m: None
     )
+    avant = dataset.chemin_exemples().read_bytes()
+    # Nouvelle page : un quasi-doublon de l'ancien élément et un passage distinct.
+    doublon = element("pictogramme bis " * 20, page=canonique)
+    distinct = element("autre procédure " * 20, page=canonique)
     bilan = dataset.generer_lot(
-        elements,
-        [[1.0, 0.0], [0.999, 0.04]],
+        [ancien, doublon, distinct],
+        [[1.0, 0.0], [0.999, 0.04], [0.0, 1.0]],
         "imprimante",
         ["epson*"],
         2,
         "v1",
         suivi=lambda m: None,
     )
-    assert bilan["exemples"] == 0 and bilan["parties_modifiees"] == 3
+    assert bilan["exemples"] == 3
     exemples = dataset.lire_exemples(dataset.chemin_exemples())
-    assert (
-        len({e["split"] for e in exemples}) == 1
-        and len({e["groupe"] for e in exemples}) == 1
+    assert dataset.chemin_exemples().read_bytes().startswith(avant)
+    nouveaux = exemples[3:]
+    assert {e["element"] for e in nouveaux} == {dataset.cle_element(distinct)}
+    # La page canonique prend la partie de l'exemple existant, pas son propre hachage.
+    assert {e["split"] for e in nouveaux} == {exemples[0]["split"]}
+    assert exemples[0]["split"] != dataset.partie("epson_guide.pdf", canonique)
+
+
+def test_selection_privilegie_pages_et_themes_prioritaires():
+    guide = "epson_et2850_guide_fr_x.pdf"
+    ordinaires = [
+        element(f"Présentation générale numéro {i} " * 8, page=i, source=guide)
+        for i in range(20, 40)
+    ]
+    prioritaires = [
+        element(f"Mise en place du papier étape {i} " * 8, page=i, source=guide)
+        for i in (12, 55)
+    ]
+    choisis = dataset.selectionner(ordinaires + prioritaires, ["epson*"], 2, set())
+    assert {e.metadata["page"] for e in choisis} == {12, 55}
+    pompes = [
+        element(f"Caractéristiques du moteur {i} " * 8, page=i, source="ksb.pdf")
+        for i in range(1, 20)
+    ]
+    serrage = element(
+        "Couple de serrage des vis du corps de pompe : 25 Nm. " * 4,
+        page=30,
+        source="ksb.pdf",
     )
+    (choisi,) = dataset.selectionner(pompes + [serrage], ["ksb*"], 1, set())
+    assert choisi is serrage
+
+
+def test_themes_prioritaires_sans_faux_amis():
+    for texte in ("Appuyez sur le panneau de commande.", "Valeur par défaut : 2."):
+        assert not dataset.THEMES_PRIORITAIRES.search(texte)
+    for texte in ("En cas de panne, ", "Défaut d'étanchéité", "Couple : 25 Nm"):
+        assert dataset.THEMES_PRIORITAIRES.search(texte)
+
+
+def test_selection_plafonne_wifi_pilotes_et_numerisation_a_10_pourcent():
+    themes = ["Wi-Fi", "pilote d'impression", "numérisation"]
+    plafonnes = [
+        element(f"Configuration {themes[i % 3]} étape {i} " * 8, page=i)
+        for i in range(1, 31)
+    ]
+    autres = [
+        element(f"Présentation du panneau {i} " * 8, page=i) for i in range(40, 70)
+    ]
+    choisis = dataset.selectionner(plafonnes + autres, ["epson*"], 20, set())
+    assert len(choisis) == 20
+    assert sum(e in plafonnes for e in choisis) == 2
 
 
 def test_generer_lot_compte_les_elements_ignores(monkeypatch, donnees):
@@ -245,7 +279,7 @@ def test_generer_lot_compte_les_elements_ignores(monkeypatch, donnees):
     bilan = dataset.generer_lot(
         [element()], [[1.0]], "imprimante", ["epson*"], 1, "v1", suivi=lambda m: None
     )
-    assert bilan == {"elements": 1, "exemples": 0, "ignores": 1, "parties_modifiees": 0}
+    assert bilan == {"elements": 1, "exemples": 0, "ignores": 1}
 
 
 def test_generer_lot_conserve_le_travail_si_ollama_tombe(monkeypatch, donnees):
