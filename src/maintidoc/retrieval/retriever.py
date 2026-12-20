@@ -147,6 +147,24 @@ def rechercher_passages(base, question, reformulation="", droits=None):
     return resultat
 
 
+def assez_grande(figure) -> bool:
+    """Écarte les petites icônes (moins de 40 points de côté)."""
+    if "bbox" not in figure.metadata:
+        return True
+    x0, y0, x1, y1 = figure.metadata["bbox"]
+    return min(x1 - x0, y1 - y0) >= 40
+
+
+def figures_par_texte(figures, vecteur, sources, droits=None, nombre=2):
+    """Figures proches d'un vecteur texte CLIP, limitées aux manuels donnés."""
+    if not sources:
+        return []
+    candidates = figures.proches(
+        vecteur, nombre=nombre * 3, sources=sources, droits=droits
+    )
+    return [figure for figure in candidates if assez_grande(figure)][:nombre]
+
+
 def figures_des_pages(figures, documents):
     resultat = []
     for doc in documents:
@@ -154,16 +172,7 @@ def figures_des_pages(figures, documents):
             criteres={"source": doc.metadata["source"], "page": doc.metadata["page"]}
         )
         # Écarter les petites icônes et préférer la figure principale de la page.
-        contenu = [
-            figure
-            for figure in contenu
-            if "bbox" not in figure.metadata
-            or min(
-                figure.metadata["bbox"][2] - figure.metadata["bbox"][0],
-                figure.metadata["bbox"][3] - figure.metadata["bbox"][1],
-            )
-            >= 40
-        ]
+        contenu = [figure for figure in contenu if assez_grande(figure)]
         if contenu:
             resultat.append(
                 max(

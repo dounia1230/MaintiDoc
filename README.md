@@ -159,7 +159,7 @@ flowchart TD
 | Ingestion | PyMuPDF/LlamaIndex, texte, tableaux, figures, pages et versions ; métadonnées `famille`, `equipment_id`, `version_document` et `droits_acces` lues dans `data/documents/manifest.csv` ; OCR local (Tesseract fra+eng) des pages scannées | Mise en page fine des scans (colonnes, tableaux scannés) |
 | Orchestration | Routage LangGraph vers les agents documentaire, garantie et maintenance ; interruption et reprise pour l'approbation humaine | Gestion de conversation, planification et clarifications |
 | Vérification | Références documentaires conservées ; Pydantic utilisé pour le routage | Validation structurée des réponses, contrôle des références, incertitudes et demandes de clarification |
-| RAG multimodal | BGE-M3, BM25 français, Qdrant, descriptions VLM et similarité image-image CLIP | CLIP texte-image multilingue, filtres de permissions, fusion RRF et reranker adapté |
+| RAG multimodal | BGE-M3, BM25 français, Qdrant, descriptions VLM, similarité image-image et texte-image CLIP multilingue, filtres de droits documentaires | Fusion RRF et reranker adapté |
 | VLM | `qwen3.5:4b` via Ollama, pour décrire les figures pendant l'ingestion et générer les réponses textuelles | `Qwen2.5-VL-7B-Instruct` dans le schéma cible, avec analyse des photos dans le parcours de question |
 | MCP | Serveur documentaire (`indexer_manuels`, `rag_multimodal`) et serveur de maintenance simulé (`get_equipment_history`, `get_open_tickets`, `create_ticket`) avec leurs clients | Branchement sur une GMAO réelle |
 | Stockage | Qdrant pour les vecteurs et métadonnées ; SQLite pour le parc de maintenance simulé ; fichiers et registre fictif en local ; caches de modèles locaux | PostgreSQL pour les données applicatives, MinIO pour les fichiers et versionnement des modèles |
@@ -172,7 +172,7 @@ Le chemin exécuté aujourd'hui est **Streamlit → API FastAPI → orchestrateu
 | Modèle | Rôle dans l'architecture | Adaptation demandée |
 | --- | --- | --- |
 | BGE-M3 | Embeddings textuels pour la recherche documentaire | Utilisation du modèle préentraîné |
-| CLIP multilingue | Recherche texte-image et indexation visuelle dans la cible | Intégration de l'encodeur ; la version actuelle effectue une recherche image-image avec CLIP ViT-B-32 |
+| CLIP multilingue | Recherche texte-image et indexation visuelle | Intégré : `xlm-roberta-base-ViT-B-32` (LAION-5B, licence MIT) encode les figures et, à défaut de figure sur les pages retenues, la question en français ou en anglais |
 | Reranker multilingue | Reclasser les passages retrouvés avant la génération | **Fine-tuning ciblé**, modèle exact à choisir |
 | Qwen2.5-VL-7B-Instruct | Analyse d'images et génération multimodale dans la cible | Intégration du VLM à poids ouverts ; aucun fine-tuning du VLM n'est imposé par la feuille de route |
 
@@ -190,9 +190,9 @@ Le superviseur consulte `get_equipment_history(equipment_id)` et `get_open_ticke
 
 Le pipeline découpe le texte en passages d'environ 256 mots, avec un recouvrement de 32 mots. Les métadonnées conservent le fichier, la page, le type de contenu et la version d'ingestion. Les tableaux sont conservés sous forme de lignes et colonnes, puis indexés en Markdown.
 
-Dans le prototype actuel, le VLM décrit les figures des manuels à partir de leurs pixels. Le texte, les tableaux et ces descriptions sont encodés avec **BGE-M3**, sans préfixes de requête. Cette version utilise ses embeddings denses ; la recherche lexicale BM25 est calculée séparément. Les figures reçoivent aussi des embeddings **CLIP**, dans un espace visuel distinct. La fusion RRF et le reranker de base servent pour l'instant à construire le jeu d'adaptation ; ils ne sont pas encore branchés dans la recherche du RAG.
+Dans le prototype actuel, le VLM décrit les figures des manuels à partir de leurs pixels. Le texte, les tableaux et ces descriptions sont encodés avec **BGE-M3**, sans préfixes de requête. Cette version utilise ses embeddings denses ; la recherche lexicale BM25 est calculée séparément. Les figures reçoivent aussi des embeddings **CLIP multilingue** (LAION `xlm-roberta-base-ViT-B-32`), dans un espace image-texte distinct de celui de BGE-M3. La fusion RRF et le reranker de base servent pour l'instant à construire le jeu d'adaptation ; ils ne sont pas encore branchés dans la recherche du RAG.
 
-Lors d'une question, la recherche combine BM25 français et similarité BGE-M3. Dans Streamlit, les questions sont textuelles et la réponse affiche les références et jusqu'à deux figures ou aperçus de pages des manuels. Depuis le terminal ou MCP, une photo facultative permet de retrouver des figures visuellement proches avec CLIP. La génération s'appuie sur les passages et descriptions retrouvés.
+Lors d'une question, la recherche combine BM25 français et similarité BGE-M3. Dans Streamlit, les questions sont textuelles et la réponse affiche les références et jusqu'à deux figures ou aperçus de pages des manuels. Depuis le terminal ou MCP, une photo facultative permet de retrouver des figures visuellement proches avec CLIP. Sans photo, les figures viennent des pages retenues ; s'il n'y en a pas, la question elle-même, en français ou en anglais, est encodée par CLIP pour chercher les figures proches dans les mêmes manuels. La génération s'appuie sur les passages et descriptions retrouvés.
 
 ### Collections et versions
 
@@ -225,7 +225,7 @@ maintidoc/
 ├── src/maintidoc/
 │   ├── config.py         modèles, adresses des services et dossiers de données
 │   ├── ingestion/        pdf_parser, image_extractor, chunking, pipeline, uploads
-│   ├── embeddings/       text_encoder (BGE-M3), image_encoder (CLIP)
+│   ├── embeddings/       text_encoder (BGE-M3), image_encoder (CLIP multilingue)
 │   ├── retrieval/        vector_store, retriever, rag, figures, fusion, reranker
 │   ├── models/           vlm (génération et description d'images), qwen_vl (Qwen2.5-VL local)
 │   ├── training/         dataset, negatifs, verification, exports, train, perte, evaluate, cli
@@ -250,7 +250,7 @@ maintidoc/
 | `ingestion/chunking.py` | Découpage en passages d'environ 256 mots |
 | `ingestion/pipeline.py` | Indexation complète et publication d'une version |
 | `ingestion/uploads.py` | Validation et enregistrement des fichiers importés, recherche des photos |
-| `embeddings/` | Embeddings BGE-M3 (texte) et CLIP (images) |
+| `embeddings/` | Embeddings BGE-M3 (texte) et CLIP multilingue (images et textes) |
 | `models/vlm.py` | Modèle de chat et descriptions visuelles mises en cache |
 | `models/qwen_vl.py` | Chargement unique de Qwen2.5-VL 4 bits sur le GPU, avec ou sans adaptateurs LoRA (entraînement, évaluation, API) |
 | `retrieval/vector_store.py` | Collections Qdrant, filtres, recherche vectorielle et versions publiées |
@@ -295,7 +295,7 @@ ollama pull qwen3.5:4b
 
 Si `.env` existe, le conserver et ajouter les variables manquantes depuis `.env.example`. Qdrant stocke ses données dans un volume Docker persistant ; aucune base PostgreSQL n'est nécessaire. Docker Compose démarre uniquement Qdrant. Ollama, MCP et Streamlit s'exécutent sur la machine hôte.
 
-Sous Windows et Linux, `uv sync` installe PyTorch avec CUDA 13.2 (index `pytorch-cu132`) : un GPU NVIDIA avec un pilote récent accélère le reranker `bge-reranker-v2-m3`, qui revient sur le CPU sans GPU. Aucune installation séparée du CUDA Toolkit n'est nécessaire. Le modèle CLIP télécharge ses poids au premier usage si absents. Le VLM et BGE-M3 tournent via Ollama ; démarrer `ollama serve` si Ollama n'est pas déjà actif.
+Sous Windows et Linux, `uv sync` installe PyTorch avec CUDA 13.2 (index `pytorch-cu132`) : un GPU NVIDIA avec un pilote récent accélère le reranker `bge-reranker-v2-m3`, qui revient sur le CPU sans GPU. Aucune installation séparée du CUDA Toolkit n'est nécessaire. Le modèle CLIP télécharge ses poids (environ 1,5 Go) au premier usage si absents ; open_clip les charge avec `weights_only=True`. Le VLM et BGE-M3 tournent via Ollama ; démarrer `ollama serve` si Ollama n'est pas déjà actif.
 
 | Variable | Valeur par défaut / usage |
 | --- | --- |
@@ -304,7 +304,7 @@ Sous Windows et Linux, `uv sync` installe PyTorch avec CUDA 13.2 (index `pytorch
 | `VISION_MODEL` | `qwen3.5:4b` pour décrire les figures des manuels |
 | `EMBEDDING_MODEL` | `bge-m3`, embeddings textuels denses |
 | `EMBEDDING_DIM` | `1024`, dimension attendue dans Qdrant |
-| `CLIP_MODEL` / `CLIP_CHECKPOINT` | `ViT-B-32` / `openai`, vecteurs visuels 512 |
+| `CLIP_MODEL` / `CLIP_CHECKPOINT` | `xlm-roberta-base-ViT-B-32` / `laion5b_s13b_b90k` : CLIP multilingue de LAION (licence MIT), images et textes FR/EN dans un même espace de dimension 512 |
 | `QDRANT_URL` | `http://127.0.0.1:6333` |
 | `QDRANT_API_KEY` | Vide pour le serveur local ; facultative pour un serveur configuré |
 | `QDRANT_PREFIX` | `maintidoc`, espace de noms des collections |
@@ -595,7 +595,7 @@ Les étapes ci-dessous reprennent la feuille de route pédagogique. Les tests te
 | Étape | Réalisé | À compléter |
 | --- | --- | --- |
 | 1 — RAG documentaire | Extraction, découpage, métadonnées, BGE-M3, Qdrant, LangChain, API FastAPI et Streamlit | Corpus autorisé de 30 à 50 documents sur deux familles, permissions documentaires, OCR si nécessaire et validation du corpus |
-| 2 — Multimodalité et fine-tuning | Figures décrites par VLM, tableaux, schémas et recherche par photo CLIP ; outils du jeu d'adaptation (génération bilingue, quasi-doublons, négatifs filtrés, vérification, exports reranker et LLaMA-Factory) et schéma de réponse avec incertitude et clarification | Recherche texte-image multilingue, vérification de 800 à 1 500 exemples, adaptation et comparaison nDCG@5/MRR@10 sur ces exemples vérifiés (la chaîne `maintidoc-reranker` est prête), branchement du reranker dans le RAG, remplissage de l'incertitude et de la clarification par l'agent |
+| 2 — Multimodalité et fine-tuning | Figures décrites par VLM, tableaux, schémas, recherche par photo et texte-image avec CLIP multilingue, OCR des pages scannées ; outils du jeu d'adaptation (génération bilingue, quasi-doublons, négatifs filtrés, vérification, exports reranker et LLaMA-Factory) et schéma de réponse avec incertitude et clarification | Vérification de 800 à 1 500 exemples, adaptation et comparaison nDCG@5/MRR@10 sur ces exemples vérifiés (la chaîne `maintidoc-reranker` est prête), branchement du reranker dans le RAG, remplissage de l'incertitude et de la clarification par l'agent |
 | 3 — Agentique et MCP | Routage LangGraph, client/serveur MCP documentaire, agent garantie ; serveur MCP de maintenance simulé (historique, tickets ouverts, création), brouillons, interruption pour une approbation liée au contenu et à l'utilisateur, comptes et droits par site et rôle, idempotence, scénario de démonstration | Mémoire d'approbation persistante, modification d'un brouillon, données de maintenance réelles, évaluation de l'analyse du modèle et tests d'injection |
 | 4 — Intégration et déploiement | Client Streamlit, dépendances verrouillées, Compose pour Qdrant et tests applicatifs | Bot Telegram/Discord, identités fédérées (JWT/OAuth), PostgreSQL/MinIO, MLflow, monitoring, conteneurisation complète, tests d'injection/accès/approbation, environ 150 scénarios, mesures et démonstration finale |
 

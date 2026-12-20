@@ -1,4 +1,8 @@
-"""Embeddings visuels CLIP calculés localement."""
+"""Embeddings CLIP calculés localement : images et textes dans le même espace.
+
+Par défaut, le CLIP multilingue de LAION (xlm-roberta-base-ViT-B-32, laion5b_s13b_b90k,
+licence MIT) : une question en français ou en anglais retrouve les figures proches.
+"""
 
 from functools import cache
 
@@ -19,6 +23,23 @@ def modele_clip():
     )
     modele.eval()
     return modele, preparation
+
+
+@cache
+def tokeniseur_clip():
+    import open_clip
+
+    return open_clip.get_tokenizer(CLIP_MODEL)
+
+
+def encoder_textes(textes):
+    """Vecteurs normalisés de textes, comparables aux vecteurs d'images."""
+    import torch
+
+    modele, _ = modele_clip()
+    jetons = tokeniseur_clip()(list(textes))
+    with torch.inference_mode():
+        return modele.encode_text(jetons, normalize=True).cpu().tolist()
 
 
 def encoder_images(chemins):

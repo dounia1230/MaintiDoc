@@ -100,11 +100,19 @@ def bases(monkeypatch, tmp_path):
     monkeypatch.setattr(
         pipeline, "decrire_image", lambda chemin: "Carré rouge visible dans la figure."
     )
+    textes_clip = []
+
+    def encoder_textes(questions):
+        textes_clip.extend(questions)
+        return [[1.0, 0.0, 0.0] for _ in questions]
+
+    monkeypatch.setattr(rag, "encoder_textes", encoder_textes)
     for module in [pipeline, rag]:
         monkeypatch.setattr(module, "base_documentaire", lambda: textes)
         monkeypatch.setattr(module, "base_figures", lambda: images)
         monkeypatch.setattr(module, "etat_index", lambda: etat or None)
         monkeypatch.setattr(module, "encoder_images", encoder)
+    images.textes_clip = textes_clip
     return textes, images, etat, pixels
 
 
@@ -651,3 +659,80 @@ def test_document_reserve_au_chef_equipe_invisible_pour_un_technicien(
     assert ("secrète" in resultat["reponse"]) == visible
     if avec_photo:
         assert ("figures/interne.png" in resultat["reponse"]) == visible
+
+
+def test_sans_figure_sur_les_pages_recherche_texte_image_dans_le_meme_manuel(
+    bases, monkeypatch
+):
+    textes, images, etat, _ = bases
+    etat["version"] = "ancienne"
+    textes.ajouter(
+        [noeud("Remplacement de la garniture mécanique.", page=12, source="ksb.pdf")]
+    )
+    images.ajouter(
+        [
+            noeud(
+                "Autre manuel.", page=2, source="wilo.pdf", type="figure", image="w.png"
+            ),
+            noeud(
+                "Réservée.",
+                page=31,
+                source="ksb.pdf",
+                type="figure",
+                image="interne.png",
+                droits_acces="chef_equipe",
+            ),
+            noeud(
+                "Pictogramme.",
+                page=3,
+                source="ksb.pdf",
+                type="figure",
+                image="icone.png",
+                bbox=[0, 0, 12, 12],
+            ),
+            noeud(
+                "Coupe.", page=30, source="ksb.pdf", type="figure", image="coupe.png"
+            ),
+        ]
+    )
+    monkeypatch.setattr(rag, "modele", lambda: None)
+
+    def agent_simule(model, tools, system_prompt):
+        class Agent:
+            async def ainvoke(self, etat, **kwargs):
+                contenu = await tools[0].ainvoke({"requete": "garniture"})
+                return {"messages": [ToolMessage(content=contenu, tool_call_id="t")]}
+
+        return Agent()
+
+    monkeypatch.setattr(rag, "create_agent", agent_simule)
+    question = "Comment remplacer la garniture ?"
+    resultat = asyncio.run(rag.repondre_documentation(question, droits=TECHNICIEN))
+    assert images.textes_clip == [question]
+    figures = [s["image"] for s in resultat["sources"] if s["type"] == "figure"]
+    assert figures == ["coupe.png"]
+
+
+def test_figure_sur_la_page_pas_de_recherche_texte_image(bases, monkeypatch):
+    textes, images, etat, _ = bases
+    etat["version"] = "ancienne"
+    textes.ajouter([noeud("Garniture mécanique.", page=12, source="ksb.pdf")])
+    images.ajouter(
+        [noeud("Coupe.", page=12, source="ksb.pdf", type="figure", image="p12.png")]
+    )
+    monkeypatch.setattr(rag, "modele", lambda: None)
+
+    def agent_simule(model, tools, system_prompt):
+        class Agent:
+            async def ainvoke(self, etat, **kwargs):
+                contenu = await tools[0].ainvoke({"requete": "garniture"})
+                return {"messages": [ToolMessage(content=contenu, tool_call_id="t")]}
+
+        return Agent()
+
+    monkeypatch.setattr(rag, "create_agent", agent_simule)
+    resultat = asyncio.run(rag.repondre_documentation("Garniture ?", droits=TECHNICIEN))
+    assert images.textes_clip == []
+    assert [s["image"] for s in resultat["sources"] if s["type"] == "figure"] == [
+        "p12.png"
+    ]

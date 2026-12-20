@@ -13,8 +13,9 @@ os.environ.setdefault("USE_HUB_KERNELS", "NO")
 DATA = ROOT / "data"
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.5:4b")
-CLIP_MODEL = os.getenv("CLIP_MODEL", "ViT-B-32")
-CLIP_CHECKPOINT = os.getenv("CLIP_CHECKPOINT", "openai")
+# CLIP multilingue (FR/EN) : recherche texte → image et photo → figure.
+CLIP_MODEL = os.getenv("CLIP_MODEL", "xlm-roberta-base-ViT-B-32")
+CLIP_CHECKPOINT = os.getenv("CLIP_CHECKPOINT", "laion5b_s13b_b90k")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3")
 EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "1024"))
 VISION_MODEL = os.getenv("VISION_MODEL", CHAT_MODEL)
