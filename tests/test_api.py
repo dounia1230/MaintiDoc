@@ -459,3 +459,21 @@ def test_technicien_ne_modifie_pas_le_corpus(api, monkeypatch):
     assert not indexations
     photo = {"fichier": ("photo.png", png_valide(), "image/png")}
     assert api.client.post("/photos", files=photo).status_code == 201
+
+
+def test_question_renvoie_incertitude_et_clarification_de_la_documentation(
+    api, monkeypatch
+):
+    texte = (
+        "Je ne peux pas conclure.\n\nIncertitude : Aucun passage retrouvé.\n\n"
+        "Clarification : Quel est le modèle exact ?"
+    )
+
+    async def interroger(question, photo_reference="", **options):
+        return {"conversation_id": "c2", "reponse": texte, "parcours": PARCOURS}
+
+    monkeypatch.setattr(api_main, "interroger", interroger)
+    corps = api.client.post("/questions", json={"question": "Couple ?"}).json()
+    assert corps["incertitude"] == "Aucun passage retrouvé."
+    assert corps["clarification"] == "Quel est le modèle exact ?"
+    assert corps["sources"] == []

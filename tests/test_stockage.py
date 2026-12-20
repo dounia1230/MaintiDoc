@@ -195,3 +195,12 @@ def test_filtre_par_droits_d_acces(client):
     )
     assert textes.documents(droits=[]) == []
     assert textes.sources("v1", droits=["technicien"]) == ["technicien.pdf"]
+
+
+def test_proches_donne_la_similarite(client):
+    textes = vector_store.IndexQdrant("textes", 3)
+    textes.ajouter([noeud()])
+    vector_store.publier_index("v1", {"passages": 1, "tableaux": 0, "figures": 0})
+    (document,) = textes.proches([1.0, 0.0, 0.0])
+    assert document.metadata["score"] == pytest.approx(1.0)
+    assert "score" not in textes.documents()[0].metadata

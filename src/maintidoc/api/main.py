@@ -38,7 +38,11 @@ from maintidoc.mcp.client import (
     message_erreur,
     tickets_ouverts,
 )
-from maintidoc.retrieval.figures import figures_reponse, sources_reponse
+from maintidoc.retrieval.figures import (
+    figures_reponse,
+    reserves_reponse,
+    sources_reponse,
+)
 from maintidoc.retrieval.vector_store import manuels_indexes
 from maintidoc.security.identite import (
     Utilisateur,
@@ -180,10 +184,13 @@ def reponse_api(resultat: dict) -> dict:
         }
         for figure in figures_reponse(resultat["reponse"])
     ]
+    reserves = reserves_reponse(resultat["reponse"])
     return {
         **resultat,
         "sources": sources_reponse(resultat["reponse"]),
         "figures": figures,
+        "incertitude": resultat.get("incertitude") or reserves["incertitude"],
+        "clarification": resultat.get("clarification") or reserves["clarification"],
     }
 
 

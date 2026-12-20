@@ -345,3 +345,20 @@ def test_sources_reponse_lit_le_pied_sans_doublon():
         {"source": "a.pdf", "page": 5, "figure": "processed/figures/x.png"},
     ]
     assert sources_reponse("Aucune source") == []
+
+
+def test_reserves_lues_avant_le_pied_des_sources():
+    from maintidoc.retrieval.figures import reserves_reponse
+
+    texte = (
+        "Remplacez la garniture.\n\nIncertitude : Couple non indiqué.\n\n"
+        "Clarification : Quel modèle ?\n\nSources consultées :\n- ksb.pdf, page 4"
+    )
+    assert reserves_reponse(texte) == {
+        "incertitude": "Couple non indiqué.",
+        "clarification": "Quel modèle ?",
+    }
+    assert reserves_reponse("Réponse simple.") == {
+        "incertitude": None,
+        "clarification": None,
+    }

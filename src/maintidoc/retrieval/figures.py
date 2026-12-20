@@ -23,6 +23,20 @@ def sources_reponse(reponse: str) -> list[dict]:
     ]
 
 
+def reserves_reponse(reponse: str) -> dict:
+    """Incertitude et clarification placées par MCP avant le pied des sources."""
+    texte = reponse.rpartition(PIED_SOURCES)[0] or reponse
+    reserves = {"incertitude": None, "clarification": None}
+    for cle, etiquette in (
+        ("incertitude", "Incertitude"),
+        ("clarification", "Clarification"),
+    ):
+        trouve = re.search(rf"\n\n{etiquette} : (.+)$", texte, flags=re.MULTILINE)
+        if trouve:
+            reserves[cle] = trouve[1].strip()
+    return reserves
+
+
 def figures_reponse(reponse):
     # Ce pied de réponse est ajouté par MCP, après la génération du texte.
     texte, separateur, references = reponse.rpartition(PIED_SOURCES)

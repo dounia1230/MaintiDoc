@@ -41,6 +41,13 @@ async def rag_multimodal(
         resultat = await repondre_documentation(
             question, photo_reference, droits=droits
         )
+    texte = resultat["reponse"]
+    for etiquette, cle in (
+        ("Incertitude", "incertitude"),
+        ("Clarification", "clarification"),
+    ):
+        if resultat.get(cle):
+            texte += f"\n\n{etiquette} : {resultat[cle]}"
     references = []
     for source in resultat["sources"]:
         reference = f"- {source['source']}, page {source['page']}"
@@ -48,5 +55,5 @@ async def rag_multimodal(
             reference += f", figure : {source['image']}"
         references.append(reference)
     if not references:
-        return resultat["reponse"]
-    return resultat["reponse"] + "\n\nSources consultées :\n" + "\n".join(references)
+        return texte
+    return texte + "\n\nSources consultées :\n" + "\n".join(references)

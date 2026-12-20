@@ -1,4 +1,11 @@
-"""Agent RAG exécuté côté serveur MCP."""
+"""Agent RAG exécuté côté serveur MCP.
+
+La réponse suit le schéma ReponseDocumentaire : texte, sources retrouvées, incertitude
+et clarification. Une clarification est demandée quand aucun passage n'est retrouvé ou
+quand la photo ne désigne pas clairement une figure.
+"""
+
+import re
 
 from langchain.agents import create_agent
 from langchain.tools import tool
@@ -14,6 +21,55 @@ from maintidoc.retrieval.retriever import (
 )
 from maintidoc.retrieval.vector_store import base_documentaire, base_figures, etat_index
 
+# Similarité CLIP image-image : seuils de départ, à calibrer sur des photos réelles.
+SEUIL_PHOTO = 0.6
+MARGE_PHOTO = 0.02
+SANS_PASSAGE = (
+    "Les manuels accessibles à votre compte ne contiennent aucun passage sur cette "
+    "question : je ne peux pas répondre sans source."
+)
+INCERTITUDE_SANS_PASSAGE = "Aucun passage des manuels n'a été retrouvé."
+CLARIFICATION_CONTEXTE = (
+    "Pouvez-vous préciser le modèle exact de l'appareil et le symptôme observé "
+    "(code affiché, voyant, bruit) ?"
+)
+INCERTITUDE_PHOTO = "La figure associée à la photo est incertaine."
+RESERVE = re.compile(r"^\s*(Incertitude|Clarification)\s*:\s*(.+?)\s*$", re.I | re.M)
+
+
+def separer_reserves(texte: str) -> tuple[str, str | None, str | None]:
+    """Retire les lignes « Incertitude : » et « Clarification : » écrites par le modèle."""
+    reserves = {"incertitude": None, "clarification": None}
+    for etiquette, valeur in RESERVE.findall(texte):
+        reserves[etiquette.lower()] = valeur
+    propre = RESERVE.sub("", texte).strip()
+    return propre, reserves["incertitude"], reserves["clarification"]
+
+
+def photo_ambigue(trouvees: list) -> str | None:
+    """Question à poser quand la photo ne désigne pas clairement une figure."""
+    notees = [f for f in trouvees if f.metadata.get("score") is not None]
+    if not notees:
+        return None
+    premiere = notees[0].metadata
+    if premiere["score"] < SEUIL_PHOTO:
+        return (
+            "La photo ne ressemble nettement à aucune figure des manuels. Pouvez-vous "
+            "indiquer le modèle de l'appareil ou photographier sa plaque signalétique ?"
+        )
+    if len(notees) > 1:
+        seconde = notees[1].metadata
+        if (
+            seconde["source"] != premiere["source"]
+            and premiere["score"] - seconde["score"] < MARGE_PHOTO
+        ):
+            return (
+                f"La photo ressemble autant à {premiere['source']} (page "
+                f"{premiere['page']}) qu'à {seconde['source']} (page {seconde['page']}). "
+                "De quel appareil s'agit-il ?"
+            )
+    return None
+
 
 async def repondre_documentation(
     question: str, photo_reference: str = "", *, droits: list[str]
@@ -28,7 +84,7 @@ async def repondre_documentation(
         }
 
     photo = trouver_photo(photo_reference) if photo_reference else None
-    sources = []
+    sources, ambiguites = [], []
 
     @tool
     def rechercher_manuels(requete: str) -> str:
@@ -36,9 +92,11 @@ async def repondre_documentation(
         # Garder les mots de l'utilisateur même si le LLM reformule sa recherche.
         documents = rechercher_passages(base, question, requete, droits)
         if photo:
-            documents += figures.proches(
+            trouvees = figures.proches(
                 encoder_images([photo])[0], nombre=2, droits=droits
             )
+            ambiguites.append(photo_ambigue(trouvees))
+            documents += trouvees
         else:
             # Sans photo, les illustrations doivent appartenir aux pages retenues.
             illustrations = figures_des_pages(figures, documents)
@@ -79,7 +137,10 @@ async def repondre_documentation(
             "Avec une photo, CLIP retrouve les figures visuellement proches. "
             "Le texte associé provient de leur page du manuel. Une ressemblance ne prouve pas "
             "un diagnostic : ne prétends pas avoir lu un code sur la photo ni observé un clignotement. "
-            "Si les sources ne répondent pas à la question, dis-le sans inventer de procédure."
+            "Si les sources ne répondent pas à la question, dis-le sans inventer de procédure. "
+            "Si la question est ambiguë ou si les extraits ne suffisent pas, termine par une "
+            "ligne « Clarification : » suivie d'une seule question pour le technicien. Si "
+            "une partie de la réponse reste incertaine, ajoute une ligne « Incertitude : »."
         ),
     )
     resultat = await agent.ainvoke(
@@ -110,4 +171,22 @@ async def repondre_documentation(
             "reponse": "La recherche documentaire n'a pas abouti. Merci de réessayer.",
             "sources": [],
         }
-    return {"reponse": resultat["messages"][-1].text, "sources": sources}
+    if not sources:
+        # Rien de retrouvé : aucune réponse du modèle ne peut être sourcée.
+        return {
+            "reponse": SANS_PASSAGE,
+            "sources": [],
+            "incertitude": INCERTITUDE_SANS_PASSAGE,
+            "clarification": CLARIFICATION_CONTEXTE,
+        }
+    texte, incertitude, clarification = separer_reserves(resultat["messages"][-1].text)
+    ambiguite = next((a for a in ambiguites if a), None)
+    if ambiguite:
+        clarification = clarification or ambiguite
+        incertitude = incertitude or INCERTITUDE_PHOTO
+    return {
+        "reponse": texte,
+        "sources": sources,
+        "incertitude": incertitude,
+        "clarification": clarification,
+    }

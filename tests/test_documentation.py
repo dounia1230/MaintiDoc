@@ -811,3 +811,110 @@ def test_rrf_seule_fusionne_lexical_et_semantique(bases, monkeypatch):
     assert nombres == [retriever.NOMBRE_CANDIDATS]
     # Seule la page 40 est classée par les deux recherches : RRF la met en tête.
     assert resultat[0].metadata["page"] == 40
+
+
+def agent_qui_repond(texte, requete="garniture"):
+    def creer(model, tools, system_prompt):
+        class Agent:
+            async def ainvoke(self, etat, **kwargs):
+                contenu = await tools[0].ainvoke({"requete": requete})
+                return {
+                    "messages": [
+                        ToolMessage(content=contenu, tool_call_id="t"),
+                        AIMessage(content=texte),
+                    ]
+                }
+
+        return Agent()
+
+    return creer
+
+
+def test_sans_passage_clarification_au_lieu_d_une_reponse_inventee(bases, monkeypatch):
+    _, _, etat, _ = bases
+    etat["version"] = "ancienne"
+    monkeypatch.setattr(rag, "modele", lambda: None)
+    monkeypatch.setattr(rag, "create_agent", agent_qui_repond("Serrez à 40 Nm."))
+    resultat = asyncio.run(rag.repondre_documentation("Couple ?", droits=TECHNICIEN))
+    assert resultat == {
+        "reponse": rag.SANS_PASSAGE,
+        "sources": [],
+        "incertitude": rag.INCERTITUDE_SANS_PASSAGE,
+        "clarification": rag.CLARIFICATION_CONTEXTE,
+    }
+
+
+def test_reserves_du_modele_separees_de_la_reponse(bases, monkeypatch):
+    textes, _, etat, _ = bases
+    etat["version"] = "ancienne"
+    textes.ajouter([noeud("Garniture mécanique : remplacement.", page=4)])
+    monkeypatch.setattr(rag, "modele", lambda: None)
+    reponse = (
+        "Remplacez la garniture (manuel.pdf, page 4).\n"
+        "Incertitude : le couple de serrage n'est pas indiqué.\n"
+        "Clarification : Quel est le modèle exact de la pompe ?"
+    )
+    monkeypatch.setattr(rag, "create_agent", agent_qui_repond(reponse))
+    resultat = asyncio.run(rag.repondre_documentation("Garniture ?", droits=TECHNICIEN))
+    assert resultat["reponse"] == "Remplacez la garniture (manuel.pdf, page 4)."
+    assert resultat["incertitude"] == "le couple de serrage n'est pas indiqué."
+    assert resultat["clarification"] == "Quel est le modèle exact de la pompe ?"
+
+
+@pytest.mark.parametrize(
+    "scores, attendu",
+    [
+        ((0.91, 0.90), "ksb.pdf"),
+        ((0.40, 0.30), "plaque signalétique"),
+        ((0.95, 0.70), None),
+    ],
+)
+def test_photo_ambigue_ou_peu_ressemblante(
+    bases, monkeypatch, tmp_path, scores, attendu
+):
+    textes, images, etat, _ = bases
+    etat["version"] = "ancienne"
+    textes.ajouter([noeud("Garniture mécanique.", page=4)])
+    (tmp_path / "images").mkdir(exist_ok=True)
+    Image.new("RGB", (8, 8), "blue").save(tmp_path / "images" / "photo.png")
+    trouvees = [
+        Document(
+            page_content="Coupe.",
+            metadata={
+                "source": source,
+                "page": 3,
+                "type": "figure",
+                "image": f"{source}.png",
+                "score": score,
+            },
+        )
+        for source, score in zip(("ksb.pdf", "wilo.pdf"), scores)
+    ]
+    monkeypatch.setattr(images, "proches", lambda *args, **kwargs: trouvees)
+    monkeypatch.setattr(rag, "modele", lambda: None)
+    monkeypatch.setattr(rag, "create_agent", agent_qui_repond("Réponse."))
+    resultat = asyncio.run(
+        rag.repondre_documentation("Quelle pièce ?", "photo", droits=TECHNICIEN)
+    )
+    if attendu is None:
+        assert resultat["clarification"] is None
+    else:
+        assert attendu in resultat["clarification"]
+        assert resultat["incertitude"]
+
+
+def test_mcp_transmet_incertitude_et_clarification(monkeypatch):
+    async def resultat_rag(question, photo_reference, droits):
+        return {
+            "reponse": "Remplacez la garniture.",
+            "sources": [{"source": "ksb.pdf", "page": 4, "type": "texte"}],
+            "incertitude": "Couple non indiqué.",
+            "clarification": "Quel modèle ?",
+        }
+
+    monkeypatch.setattr(tools, "repondre_documentation", resultat_rag)
+    texte = asyncio.run(tools.rag_multimodal("Garniture ?", droits=TECHNICIEN))
+    assert texte == (
+        "Remplacez la garniture.\n\nIncertitude : Couple non indiqué.\n\n"
+        "Clarification : Quel modèle ?\n\nSources consultées :\n- ksb.pdf, page 4"
+    )

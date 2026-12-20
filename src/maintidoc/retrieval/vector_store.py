@@ -230,7 +230,14 @@ class IndexQdrant:
             )
             .points
         )
-        return [self.document(point) for point in points]
+        # La similarité cosinus sert à juger une photo ambiguë.
+        return [
+            Document(
+                page_content=point.payload["text"],
+                metadata={**point.payload["metadata"], "score": point.score},
+            )
+            for point in points
+        ]
 
 
 @cache
