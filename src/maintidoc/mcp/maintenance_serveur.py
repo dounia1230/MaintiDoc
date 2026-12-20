@@ -17,17 +17,18 @@ import uvicorn
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
+from maintidoc.config import MAINTENANCE_MCP_URL, MCP_ECOUTE
 from maintidoc.database import maintenance
 from maintidoc.mcp import maintenance_outils as outils
+from maintidoc.mcp.ecoute import parametres_ecoute
 from maintidoc.mcp.identite import utilisateur_de_la_requete
 from maintidoc.security import jetons
 
 mcp = FastMCP(
     name="maintidoc-maintenance",
-    host="127.0.0.1",
-    port=24002,
     stateless_http=True,
     json_response=True,
+    **parametres_ecoute(MAINTENANCE_MCP_URL, MCP_ECOUTE, 24002),
 )
 
 

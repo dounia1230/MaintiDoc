@@ -28,6 +28,8 @@ QDRANT_URL = os.getenv("QDRANT_URL", "http://127.0.0.1:6333")
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY") or None
 QDRANT_PREFIX = os.getenv("QDRANT_PREFIX", "maintidoc")
 MCP_URL = os.getenv("MCP_URL", "http://127.0.0.1:24001/mcp")
+# Adresse d'écoute des serveurs MCP : 127.0.0.1 en local, 0.0.0.0 dans un conteneur.
+MCP_ECOUTE = os.getenv("MCP_ECOUTE", "127.0.0.1")
 MAINTENANCE_MCP_URL = os.getenv("MAINTENANCE_MCP_URL", "http://127.0.0.1:24002/mcp")
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8010")
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")

@@ -163,7 +163,7 @@ flowchart TD
 | VLM | `qwen3.5:4b` via Ollama, pour décrire les figures pendant l'ingestion et la photo au moment de la question, et générer les réponses textuelles ; Qwen2.5-VL 4 bits (avec adaptateur LoRA facultatif) activable pour les descriptions avec `VLM_BACKEND=qwen_vl` | `Qwen2.5-VL-7B-Instruct` dans le schéma cible |
 | MCP | Serveur documentaire (`indexer_manuels`, `rag_multimodal`) et serveur de maintenance simulé (`get_equipment_history`, `get_open_tickets`, `create_ticket`) avec leurs clients | Branchement sur une GMAO réelle |
 | Stockage | Qdrant pour les vecteurs et métadonnées ; SQLite pour le parc de maintenance simulé ; fichiers et registre fictif en local ; caches de modèles locaux | PostgreSQL pour les données applicatives, MinIO pour les fichiers et versionnement des modèles |
-| Évaluation et exploitation | Tests automatisés, dépendances verrouillées et Compose pour Qdrant | MLflow, conteneurisation complète, traces centralisées, Prometheus/Grafana et mesures de latence/ressources |
+| Évaluation et exploitation | Tests automatisés, dépendances verrouillées, image Docker unique et Compose pour tous les services (Ollama et bot en profils) | MLflow, conteneurisation complète, traces centralisées, Prometheus/Grafana et mesures de latence/ressources |
 
 Le chemin exécuté aujourd'hui est **Streamlit → API FastAPI → orchestrateur LangGraph → agent spécialisé → orchestrateur → fin** ; le client terminal appelle directement le graphe. L'agent documentaire utilise le client MCP puis le RAG ; l'agent de garantie consulte un registre JSON local en lecture seule. La branche maintenance passe par l'identification de l'équipement, le serveur MCP de maintenance et l'analyse, puis s'interrompt sur un brouillon jusqu'à la décision du technicien. Chaque question démarre un nouvel état, sans mémoire conversationnelle transmise aux agents ; seule l'attente d'une approbation garde un état.
 
@@ -281,7 +281,7 @@ maintidoc/
 
 ## Installation du prototype actuel
 
-Les commandes ci-dessous correspondent au code exécutable de ce dépôt : BGE-M3 et Qwen3.5 via Ollama, Qdrant et Streamlit. Le diagramme cible ne nécessite pas d'installer dès maintenant les composants encore prévus, notamment PostgreSQL, MinIO, MLflow et les bots.
+Les commandes ci-dessous correspondent au code exécutable de ce dépôt : BGE-M3 et Qwen3.5 via Ollama, Qdrant et Streamlit. Le diagramme cible ne nécessite pas d'installer dès maintenant les composants encore prévus, notamment PostgreSQL, MinIO et MLflow. Le [guide d'installation](docs/guide_installation.md) (L4.3) détaille les versions figées, l'installation avec Docker Compose (API, serveurs MCP, Streamlit, bot, Qdrant et Ollama facultatif) et le dépannage.
 
 Prérequis : Python 3.11+, [uv](https://docs.astral.sh/uv/), [Ollama](https://ollama.com/) et Docker avec Compose. Exécuter les commandes depuis la racine du dépôt.
 

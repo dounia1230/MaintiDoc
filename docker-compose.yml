@@ -1,3 +1,28 @@
+# MAINTiDOC en conteneurs (livrable L4.3). Démarrage : docker compose up -d --build
+# Ollama tourne par défaut sur l'hôte ; --profile ollama le lance en conteneur.
+# Le bot exige TELEGRAM_BOT_TOKEN dans .env : --profile bot.
+# Seuls l'API et Streamlit sont publiés, sur 127.0.0.1 ; les secrets restent dans .env.
+
+x-maintidoc: &maintidoc
+  image: maintidoc:0.1.0
+  build: .
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    OLLAMA_URL: ${OLLAMA_URL_CONTENEURS:-http://host.docker.internal:11434}
+    QDRANT_URL: http://qdrant:6333
+    MCP_URL: http://mcp:24001/mcp
+    MAINTENANCE_MCP_URL: http://maintenance:24002/mcp
+    API_URL: http://api:8010
+    MCP_ECOUTE: 0.0.0.0
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - ./data:/app/data
+    - modeles_hf:/home/maintidoc/.cache/huggingface
+
 services:
   qdrant:
     image: qdrant/qdrant:v1.20.2
@@ -7,5 +32,56 @@ services:
     volumes:
       - qdrant_data:/qdrant/storage
 
+  ollama:
+    image: ollama/ollama:0.40.22
+    profiles: ["ollama"]
+    restart: unless-stopped
+    volumes:
+      - ollama_modeles:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  mcp:
+    <<: *maintidoc
+    command: ["maintidoc-mcp"]
+    depends_on: [qdrant]
+
+  maintenance:
+    <<: *maintidoc
+    command: ["maintidoc-maintenance"]
+
+  api:
+    <<: *maintidoc
+    command: ["maintidoc-api"]
+    ports:
+      - "127.0.0.1:8010:8010"
+    depends_on: [qdrant, mcp, maintenance]
+
+  streamlit:
+    <<: *maintidoc
+    command:
+      - streamlit
+      - run
+      - clients/streamlit_app.py
+      - --server.address=0.0.0.0
+      - --server.port=8503
+      - --server.headless=true
+    ports:
+      - "127.0.0.1:8503:8503"
+    depends_on: [api]
+
+  bot:
+    <<: *maintidoc
+    profiles: ["bot"]
+    command: ["maintidoc-bot"]
+    depends_on: [api]
+
 volumes:
   qdrant_data:
+  ollama_modeles:
+  modeles_hf:

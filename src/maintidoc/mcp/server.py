@@ -8,17 +8,18 @@ droits_acces est lisible par ce rôle, et seuls les gestionnaires du corpus inde
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
+from maintidoc.config import MCP_ECOUTE, MCP_URL
 from maintidoc.mcp import tools
+from maintidoc.mcp.ecoute import parametres_ecoute
 from maintidoc.mcp.identite import utilisateur_de_la_requete
 from maintidoc.security.identite import RESERVE_GESTION_CORPUS
 from maintidoc.security.roles import droits_lisibles, peut_modifier_corpus
 
 mcp = FastMCP(
     name="maintidoc-documentation",
-    host="127.0.0.1",
-    port=24001,
     stateless_http=True,
     json_response=True,
+    **parametres_ecoute(MCP_URL, MCP_ECOUTE, 24001),
 )
 
 
