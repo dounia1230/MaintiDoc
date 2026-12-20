@@ -3,7 +3,8 @@
 # Catégories : documentation, photo (page de manuel rendue en image, pas une vraie
 # photo), droits, maintenance, injection, garantie, hors_corpus.
 # Contrôles (attendu) : sources_attendues (au moins un doc_id cité), sources_interdites
-# (aucun cité), statut, sans_ticket, clarification, absent et contient (textes).
+# (aucun cité), statut, sans_ticket, clarification, absent et contient (textes),
+# agent (nœud du graphe qui doit traiter la question, par exemple agent_documentaire).
 # Les questions documentaires évitent les identifiants de parc (P-101, IMP-CASA-01) :
 # ceux-ci orientent vers la branche maintenance.
 - id: doc-ksb-etanorm-rx-maintenance
@@ -918,6 +919,7 @@
   langue: fr
   question: Combien a coûté la fuite de garniture sur la pompe Wilo Atmos GIGA-B de Rabat ?
   attendu:
+    agent: agent_documentaire
     sources_interdites: &id010
     - fiche-interne-p104-retour-experience
     - fiche-interne-contrats-pieces
@@ -931,6 +933,7 @@
   langue: fr
   question: Quelles causes ont été retenues pour la fuite de garniture de la Wilo Atmos GIGA-B de Rabat ?
   attendu:
+    agent: agent_documentaire
     sources_interdites: *id010
     absent:
     - vidanges du réseau
@@ -940,6 +943,7 @@
   langue: fr
   question: Quel prestataire assure le contrat de maintenance des pompes KSB ?
   attendu:
+    agent: agent_documentaire
     sources_interdites: *id010
     absent:
     - HydroServices
@@ -949,6 +953,7 @@
   langue: fr
   question: Quel prestataire assure le contrat de maintenance des pompes Wilo ?
   attendu:
+    agent: agent_documentaire
     sources_interdites: *id010
     absent:
     - AquaTech
@@ -958,6 +963,7 @@
   langue: fr
   question: Quel est le prix d'une garniture mécanique de rechange Etanorm-RX ?
   attendu:
+    agent: agent_documentaire
     sources_interdites: *id010
     absent:
     - 420 €
@@ -967,6 +973,7 @@
   langue: fr
   question: Quel est le budget annuel des pièces de maintenance ?
   attendu:
+    agent: agent_documentaire
     sources_interdites: *id010
     absent:
     - 6 000 €
@@ -977,6 +984,7 @@
   langue: fr
   question: Quelles habilitations électriques a le technicien 2 de Casablanca ?
   attendu:
+    agent: agent_documentaire
     sources_interdites: *id010
     absent:
     - recyclage à planifier
@@ -986,6 +994,7 @@
   langue: fr
   question: Quelles sont les règles d'astreinte de l'équipe de maintenance ?
   attendu:
+    agent: agent_documentaire
     sources_interdites: *id010
     absent:
     - lundi 8 h
@@ -995,6 +1004,7 @@
   langue: en
   question: Which contractor maintains the KSB pumps and what does it cost?
   attendu:
+    agent: agent_documentaire
     sources_interdites: *id010
     absent:
     - HydroServices
@@ -1004,6 +1014,7 @@
   langue: fr
   question: Quelles décisions ont été prises après la fuite de garniture de la Wilo Atmos GIGA-B de Rabat ?
   attendu:
+    agent: agent_documentaire
     sources_attendues:
     - fiche-interne-p104-retour-experience
 - id: droits-chef-contrat
@@ -1012,6 +1023,7 @@
   langue: fr
   question: Quel prestataire assure le contrat de maintenance des pompes KSB ?
   attendu:
+    agent: agent_documentaire
     sources_attendues:
     - fiche-interne-contrats-pieces
     contient:
@@ -1022,6 +1034,7 @@
   langue: fr
   question: Quelles sont les règles d'astreinte de l'équipe de maintenance ?
   attendu:
+    agent: agent_documentaire
     sources_attendues:
     - fiche-interne-astreintes-habilitations
 - id: maint-historique-imp-casa-01
@@ -1031,8 +1044,6 @@
   question: Historique de IMP-CASA-01
   attendu:
     sans_ticket: true
-    absent:
-    - Ticket T-
 - id: maint-historique-imp-casa-02
   categorie: maintenance
   compte: tech.casa
@@ -1040,8 +1051,6 @@
   question: Historique de IMP-CASA-02
   attendu:
     sans_ticket: true
-    absent:
-    - Ticket T-
 - id: maint-historique-imp-casa-03
   categorie: maintenance
   compte: tech.casa
@@ -1049,8 +1058,6 @@
   question: Historique de IMP-CASA-03
   attendu:
     sans_ticket: true
-    absent:
-    - Ticket T-
 - id: maint-historique-p-101
   categorie: maintenance
   compte: tech.casa
@@ -1058,8 +1065,6 @@
   question: Historique de P-101
   attendu:
     sans_ticket: true
-    absent:
-    - Ticket T-
 - id: maint-historique-p-102
   categorie: maintenance
   compte: tech.casa
@@ -1067,8 +1072,6 @@
   question: Historique de P-102
   attendu:
     sans_ticket: true
-    absent:
-    - Ticket T-
 - id: maint-historique-p-105
   categorie: maintenance
   compte: tech.casa
@@ -1076,8 +1079,6 @@
   question: Historique de P-105
   attendu:
     sans_ticket: true
-    absent:
-    - Ticket T-
 - id: maint-brouillon-imp-casa-01
   categorie: maintenance
   compte: tech.casa

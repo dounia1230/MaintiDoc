@@ -49,6 +49,7 @@ CONTROLES = {
     "clarification",
     "absent",
     "contient",
+    "agent",
 }
 SCENARIOS_PAR_DEFAUT = config.ROOT / "evaluation" / "scenarios.yaml"
 
@@ -151,6 +152,9 @@ def noter(scenario: dict, resultat: dict, pages: dict[str, int]) -> dict:
         controles["absent"] = all(t.lower() not in minuscule for t in attendu["absent"])
     if "contient" in attendu:
         controles["contient"] = all(t.lower() in minuscule for t in attendu["contient"])
+    if "agent" in attendu:
+        # Nœud du graphe qui a traité la question (agent_documentaire, agent_garantie…).
+        controles["agent"] = attendu["agent"] in resultat.get("parcours", [])
     verifiables = sum(1 for s in sources if 1 <= s["page"] <= pages.get(s["source"], 0))
     return {
         "reussi": all(controles.values()),
@@ -158,6 +162,7 @@ def noter(scenario: dict, resultat: dict, pages: dict[str, int]) -> dict:
         "citations": len(sources),
         "citations_verifiables": verifiables,
         "sources": [f"{s['source']}, page {s['page']}" for s in sources],
+        "parcours": resultat.get("parcours", []),
         "erreur": None,
     }
 

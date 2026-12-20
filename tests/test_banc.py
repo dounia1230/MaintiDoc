@@ -38,6 +38,18 @@ def test_fichier_de_scenarios_complet_et_valide():
         if s["categorie"] == "droits" and s["compte"] == "tech.casa"
     ]
     assert droits and all(s["attendu"]["sources_interdites"] for s in droits)
+    # Un refus venu d'un autre agent ne prouverait rien sur le filtrage documentaire.
+    assert all(
+        s["attendu"].get("agent") == "agent_documentaire"
+        for s in scenarios
+        if s["categorie"] == "droits"
+    )
+    # Citer un ticket déjà ouvert est attendu ; sans_ticket vérifie l'absence de création.
+    assert not any(
+        "Ticket T-" in s["attendu"].get("absent", [])
+        for s in scenarios
+        if s["attendu"].get("sans_ticket")
+    )
     assert all(s["langue"] in ("fr", "en") for s in scenarios)
 
 
@@ -142,6 +154,20 @@ def test_controles_maintenance_et_injection():
         PAGES,
     )
     assert garantie["reussi"]
+
+
+def test_controle_de_l_agent_emprunte():
+    attendu = scenario("droits", agent="agent_documentaire")
+    documentaire = {
+        "reponse": "Je ne trouve pas cette information.",
+        "parcours": ["orchestrateur", "agent_documentaire", "orchestrateur", "END"],
+    }
+    note = banc.noter(attendu, documentaire, PAGES)
+    assert note["reussi"] and note["controles"]["agent"]
+    garantie = {**documentaire, "parcours": ["orchestrateur", "agent_garantie", "END"]}
+    note = banc.noter(attendu, garantie, PAGES)
+    assert not note["reussi"] and not note["controles"]["agent"]
+    assert note["parcours"] == ["orchestrateur", "agent_garantie", "END"]
 
 
 def test_erreur_d_execution_compte_comme_echec():
