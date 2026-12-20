@@ -24,6 +24,7 @@ from maintidoc.models.qwen_vl import (
     charger_qwen_vl,
     ouvrir_image,
 )
+from maintidoc.training.courbe import courbe_par_epoch
 from maintidoc.training.depot import etat_depot, exiger_propre
 
 BALISE_IMAGE = "<image>"
@@ -71,6 +72,12 @@ def analyseur() -> argparse.ArgumentParser:
     analyse.add_argument("--longueur_max", type=int, default=4096)
     analyse.add_argument("--max_pixels", type=int, default=PIXELS_MAX)
     analyse.add_argument("--graine", type=int, default=42)
+    analyse.add_argument(
+        "--evaluations_par_epoch",
+        type=int,
+        help="évaluations calées sur les epochs (courbe par epoch) ; "
+        f"par défaut {EVALUATIONS} sur tout l'entraînement",
+    )
     return analyse
 
 
@@ -167,7 +174,12 @@ def arguments_entrainement(
         if options.max_steps > 0
         else math.ceil(options.epochs * pas_par_epoch)
     )
-    pas_evaluation = max(1, total // EVALUATIONS)
+    par_epoch = getattr(options, "evaluations_par_epoch", None)
+    pas_evaluation = (
+        max(1, pas_par_epoch // par_epoch)
+        if par_epoch and options.max_steps <= 0
+        else max(1, total // EVALUATIONS)
+    )
     mlflow = importlib.util.find_spec("mlflow") is not None
     return {
         "output_dir": str(sortie / "points"),
@@ -328,6 +340,7 @@ def entrainer(
     sortie.mkdir(parents=True, exist_ok=True)
     debut = datetime.now(timezone.utc)
     resultat = _lancer(options, conversations_train, conversations_val, sortie, suivi)
+    fin = datetime.now(timezone.utc)
     fiche = {
         "modele_de_base": options.model,
         "essai_technique": essai_technique,
@@ -341,8 +354,12 @@ def entrainer(
         "reglages": vars(options),
         **depot,
         "debut": debut.isoformat(timespec="seconds"),
-        "fin": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "fin": fin.isoformat(timespec="seconds"),
+        "duree_minutes": round((fin - debut).total_seconds() / 60, 1),
         **resultat,
+        "courbe_par_epoch": courbe_par_epoch(
+            resultat.get("historique", []), ("eval_loss",)
+        ),
     }
     (sortie / "entrainement.json").write_text(
         json.dumps(fiche, ensure_ascii=False, indent=1), encoding="utf-8"

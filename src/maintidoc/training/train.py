@@ -22,6 +22,7 @@ from pathlib import Path
 from langchain_core.documents import Document
 
 from maintidoc import config
+from maintidoc.training.courbe import courbe_par_epoch
 from maintidoc.training.dataset import cle_element
 from maintidoc.training.depot import etat_depot, exiger_propre
 
@@ -186,6 +187,7 @@ def arguments(reglages: Reglages, sortie: Path, etapes_par_epoch: int) -> dict:
         "max_steps": reglages.pas_max or -1,
         "learning_rate": reglages.taux,
         "per_device_train_batch_size": reglages.questions_par_pas,
+        "per_device_eval_batch_size": reglages.questions_par_pas,
         "gradient_accumulation_steps": reglages.accumulation,
         "warmup_steps": reglages.echauffement,
         "weight_decay": 0.01,
@@ -216,8 +218,13 @@ def _lancer(
     args: dict,
     reglages: Reglages,
     sortie: Path,
+    colonnes_val: dict[str, list[str]],
 ) -> dict:
-    """Entraîne le reranker et enregistre le meilleur point sur la validation."""
+    """Entraîne le reranker et enregistre le meilleur point sur la validation.
+
+    colonnes_val donne la perte de validation (mêmes groupes que l'entraînement) ;
+    le point retenu reste choisi sur le MRR@10 des candidats de la recherche.
+    """
     # Imports lourds : chargés seulement pour un vrai entraînement.
     import torch
     from datasets import Dataset
@@ -250,6 +257,7 @@ def _lancer(
         model=modele,
         args=CrossEncoderTrainingArguments(**args),
         train_dataset=Dataset.from_dict(colonnes),
+        eval_dataset=Dataset.from_dict(colonnes_val) if colonnes_val["query"] else None,
         loss=perte,
         evaluator=evaluateur,
     )
@@ -264,7 +272,7 @@ def _lancer(
         "meilleur_score": etat.best_metric,
         "meilleure_etape": etape,
         "etapes": etat.global_step,
-        "historique": [ligne for ligne in etat.log_history if METRIQUE in ligne],
+        "historique": etat.log_history,
     }
 
 
@@ -292,6 +300,7 @@ def entrainer(
     depot = etat_depot()
     exiger_propre(depot, essai_technique)
     colonnes, ignores = colonnes_entrainement(parties["train"])
+    colonnes_val, _ = colonnes_entrainement(parties["val"])
     # Avant de créer la version : un service injoignable ne laisse pas de dossier vide.
     validation = echantillons_validation(candidats_val(parties["val"]))
     if not validation:
@@ -311,7 +320,8 @@ def entrainer(
         f"Version {version} : {questions} questions d'entraînement, {len(validation)} de validation."
     )
     debut = datetime.now(timezone.utc)
-    resultat = _lancer(colonnes, validation, args, reglages, sortie)
+    resultat = _lancer(colonnes, validation, args, reglages, sortie, colonnes_val)
+    fin = datetime.now(timezone.utc)
     depasse = resultat["meilleur_score"] > resultat["score_val_initial"]
     if not depasse:
         suivi(
@@ -337,8 +347,12 @@ def entrainer(
         | {"ignores": ignores},
         **depot,
         "debut": debut.isoformat(timespec="seconds"),
-        "fin": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "fin": fin.isoformat(timespec="seconds"),
+        "duree_minutes": round((fin - debut).total_seconds() / 60, 1),
         **resultat,
+        "courbe_par_epoch": courbe_par_epoch(
+            resultat.get("historique", []), ("eval_loss", METRIQUE)
+        ),
         "depasse_la_base": depasse,
     }
     (sortie / "entrainement.json").write_text(

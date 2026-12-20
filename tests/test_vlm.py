@@ -176,6 +176,13 @@ def test_arguments_du_test_rapide_et_par_defaut(tmp_path):
     args = vlm.arguments_entrainement(complet, tmp_path, exemples=477, validation=True)
     # 2 epochs de 60 pas (477 conversations, 8 par pas) : 4 évaluations.
     assert args["max_steps"] == -1 and args["eval_steps"] == 30
+    # Évaluations calées sur les epochs, pour la courbe de validation par epoch.
+    trois = vlm.analyseur().parse_args(
+        ["--model", "m", "--out", str(tmp_path), "--train", "t", "--epochs", "3"]
+    )
+    assert vlm.arguments_entrainement(trois, tmp_path, 477, True)["eval_steps"] == 45
+    trois.evaluations_par_epoch = 2
+    assert vlm.arguments_entrainement(trois, tmp_path, 477, True)["eval_steps"] == 30
     sans_val = vlm.arguments_entrainement(complet, tmp_path, 477, validation=False)
     assert sans_val["eval_strategy"] == "no"
     assert sans_val["load_best_model_at_end"] is False
@@ -189,7 +196,11 @@ def test_entrainer_trace_le_jeu_et_les_reglages(tmp_path, monkeypatch):
 
     def faux_lancement(options, train, val, sortie, suivi):
         recu.update(train=train, val=val)
-        return {"perte_val_initiale": 2.0, "meilleure_perte_val": 1.5}
+        return {
+            "perte_val_initiale": 2.0,
+            "meilleure_perte_val": 1.5,
+            "historique": [{"eval_loss": 1.5, "epoch": 0.98, "step": 6}],
+        }
 
     monkeypatch.setattr(vlm, "_lancer", faux_lancement)
     sortie = tmp_path / "sortie"
@@ -204,6 +215,11 @@ def test_entrainer_trace_le_jeu_et_les_reglages(tmp_path, monkeypatch):
     assert len(fiche["empreintes"]["train"]) == 64
     assert fiche["reglages"]["taux"] == 2e-4
     assert fiche["meilleure_perte_val"] == 1.5
+    assert fiche["courbe_par_epoch"] == [
+        {"epoch": 1, "epoch_exacte": 0.98, "pas": 6, "eval_loss": 1.5}
+    ]
+    assert fiche["duree_minutes"] >= 0
+    assert options.evaluations_par_epoch is None
     assert len(recu["train"]) == 3 and len(recu["val"]) == 1
 
 

@@ -176,14 +176,22 @@ def test_entrainer_versionne_modele_reglages_et_empreinte(monkeypatch, tmp_path)
     monkeypatch.setattr(config, "DATA", tmp_path)
     recu = {}
 
-    def faux_lancement(colonnes, validation, args, reglages, sortie):
-        recu.update(colonnes=colonnes, validation=validation, args=args)
+    def faux_lancement(colonnes, validation, args, reglages, sortie, colonnes_val):
+        recu.update(
+            colonnes=colonnes,
+            validation=validation,
+            args=args,
+            colonnes_val=colonnes_val,
+        )
         (sortie / "modele").mkdir(parents=True)
         return {
             "score_val_initial": 0.6,
             "meilleur_score": 0.8,
             "meilleure_etape": 20,
-            "historique": [],
+            "historique": [
+                {"loss": 1.0, "epoch": 0.5, "step": 1},
+                {"eval_loss": 0.9, "eval_val_mrr@10": 0.8, "epoch": 1.0, "step": 2},
+            ],
         }
 
     monkeypatch.setattr(train, "_lancer", faux_lancement)
@@ -218,6 +226,20 @@ def test_entrainer_versionne_modele_reglages_et_empreinte(monkeypatch, tmp_path)
             "documents": ["Positif v"],
         }
     ]
+    # La perte de validation se calcule sur les mêmes groupes que l'entraînement.
+    assert recu["colonnes_val"]["query"] == ["Question v ?"]
+    assert recu["args"]["per_device_eval_batch_size"] == 4
+    assert fiche["courbe_par_epoch"] == [
+        {
+            "epoch": 1,
+            "epoch_exacte": 1.0,
+            "pas": 2,
+            "eval_loss": 0.9,
+            "eval_val_mrr@10": 0.8,
+            "perte_train": 1.0,
+        }
+    ]
+    assert fiche["duree_minutes"] >= 0
 
 
 def test_entrainer_signale_si_aucun_point_ne_depasse_la_base(monkeypatch, tmp_path):

@@ -191,7 +191,7 @@ def test_cli_reranker_entrainer_un_essai_technique(commande, monkeypatch):
     ]
     dataset.ecrire_exemples(dataset.chemin_exemples(), exemples)
 
-    def faux_lancement(colonnes, validation, args, reglages, sortie):
+    def faux_lancement(colonnes, validation, args, reglages, sortie, colonnes_val):
         assert reglages.epochs == 1 and reglages.taux == 1e-5
         assert reglages.pas_max == 20
         assert len(validation) == 1 and validation[0]["documents"]
