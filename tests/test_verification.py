@@ -143,3 +143,88 @@ def test_reponse_corrigee_utilisee_dans_l_export_qwen_vl(tmp_path):
     assistant = json.loads(entree["messages"][-1]["content"])
     assert assistant["reponse"] == "Tirez le bac vers vous."
     assert assistant["sources"][0] == {"source": "m.pdf", "page": 2, "figure": None}
+
+
+def passage(texte):
+    return {"texte": texte, "score_base": None}
+
+
+def test_hors_perimetre_par_la_question_ou_par_un_passage_sans_maintenance():
+    exemples = [
+        ex("wifi", question="Comment connecter l'imprimante au Wi-Fi ?"),
+        ex("reseau", question="Comment réinitialiser les paramètres réseau ?"),
+        # Le passage cite le scanner, mais la question porte sur l'entretien.
+        ex(
+            "tete",
+            question="Comment nettoyer la tête d'impression ?",
+            positif=passage("Soulevez l'unité du scanner, puis lancez le nettoyage."),
+        ),
+        ex(
+            "windows",
+            question="Comment ouvrir les propriétés de l'imprimante sous Windows ?",
+            positif=passage("Accédez au pilote d'impression depuis le panneau."),
+        ),
+        ex("encre", question="Comment remplir le réservoir d'encre ?"),
+    ]
+    assert [verification.hors_perimetre(e) for e in exemples] == [
+        True,
+        True,
+        False,
+        True,
+        False,
+    ]
+
+
+def jeu_wifi():
+    wifi = [
+        ex(
+            f"w{i:02d}",
+            famille="imprimante",
+            question=f"Comment activer le Wi-Fi {i} ?",
+        )
+        for i in range(30)
+    ]
+    autres = [
+        ex("tete", famille="imprimante", question="Comment nettoyer la tête ?"),
+        ex("pompe", famille="pompe", question="Comment raccorder la pompe au réseau ?"),
+        ex(
+            "humain",
+            famille="imprimante",
+            question="Comment activer le Wi-Fi ?",
+            statut="valide",
+            verifie_par="Dounia",
+        ),
+    ]
+    return wifi + autres
+
+
+def test_rejet_hors_perimetre_garde_10_pourcent_et_trace_la_regle():
+    exemples = jeu_wifi()
+    bilan = verification.rejeter_hors_perimetre(exemples, "imprimante")
+    assert bilan == {"candidats": 30, "gardes": 3, "rejetes": 27}
+    par_id = {e["id"]: e for e in exemples}
+    rejetes = [e for e in exemples if e["statut"] == "rejete"]
+    assert len(rejetes) == 27
+    assert all(
+        e["motif"] == "hors_perimetre_maintenance"
+        and e["verifie_par"] == verification.REGLE_AUTOMATIQUE
+        for e in rejetes
+    )
+    # Hors de la règle : une autre famille, une question d'entretien, une décision humaine.
+    assert par_id["tete"]["statut"] == par_id["pompe"]["statut"] == "a_verifier"
+    assert par_id["humain"]["statut"] == "valide"
+    assert par_id["humain"]["verifie_par"] == "Dounia"
+
+
+def test_rejet_hors_perimetre_reproductible_et_idempotent():
+    premier, second = jeu_wifi(), jeu_wifi()
+    verification.rejeter_hors_perimetre(premier, "imprimante")
+    verification.rejeter_hors_perimetre(second, "imprimante")
+    gardes = {e["id"] for e in premier if e["statut"] == "a_verifier"}
+    assert gardes == {e["id"] for e in second if e["statut"] == "a_verifier"}
+    bilan = verification.rejeter_hors_perimetre(premier, "imprimante")
+    assert bilan == {"candidats": 30, "gardes": 3, "rejetes": 0}
+    assert gardes == {e["id"] for e in premier if e["statut"] == "a_verifier"}
+    autre = jeu_wifi()
+    verification.rejeter_hors_perimetre(autre, "imprimante", graine=7)
+    assert gardes != {e["id"] for e in autre if e["statut"] == "a_verifier"}

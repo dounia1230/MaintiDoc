@@ -338,3 +338,18 @@ def test_objectif_compte_seulement_la_famille_et_les_sources(monkeypatch, donnee
         lambda m: None,
     )
     assert bilan["elements"] == 1
+
+
+def test_themes_maintenance_et_hors_perimetre():
+    for texte in (
+        "Nettoyage de la tête d'impression",
+        "Alignement de la tête",
+        "Transport de l'imprimante",
+        "Code d'erreur E-01",
+        "Remplissage de l'encre",
+        "Print head cleaning",
+    ):
+        assert dataset.THEMES_MAINTENANCE.search(texte), texte
+    for texte in ("Paramètres réseau", "Câble Ethernet", "Wi-Fi Direct", "Scanner"):
+        assert dataset.THEMES_HORS_PERIMETRE.search(texte), texte
+    assert not dataset.THEMES_HORS_PERIMETRE.search("Remplissez le réservoir noir.")

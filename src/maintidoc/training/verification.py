@@ -4,15 +4,24 @@ Chaque décision est enregistrée aussitôt : quitter, fermer le terminal ou app
 Ctrl+C ne perd rien de ce qui a déjà été vérifié.
 """
 
+import hashlib
 import os
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
 
 from maintidoc import config
-from maintidoc.training.dataset import ecrire_exemples, lire_exemples
+from maintidoc.training.dataset import (
+    THEMES_HORS_PERIMETRE,
+    THEMES_MAINTENANCE,
+    ecrire_exemples,
+    lire_exemples,
+)
 
 ORDRE_PARTIES = {"test": 0, "val": 1, "train": 2}
+REGLE_AUTOMATIQUE = "regle_automatique"
+MOTIF_HORS_PERIMETRE = "hors_perimetre_maintenance"
+PART_GARDEE = 0.10
 LONGUEUR_PASSAGE = 1200
 TOUCHES = (
     "Touches : v valider · r rejeter · q corriger la question · "
@@ -109,3 +118,55 @@ def verifier(
     except (EOFError, KeyboardInterrupt):
         ecrire("Vérification interrompue : la progression est enregistrée.")
     return bilan
+
+
+def hors_perimetre(exemple: dict) -> bool:
+    """Wi-Fi, réseau, pilotes ou numérisation, hors du périmètre de la maintenance.
+
+    La question décide d'abord. Le passage ne compte que si la question ne nomme aucun
+    thème d'entretien : une page sur le nettoyage de la tête cite souvent le scanner.
+    """
+    question = exemple["question"]
+    if THEMES_HORS_PERIMETRE.search(question):
+        return True
+    return bool(
+        THEMES_HORS_PERIMETRE.search(exemple["positif"]["texte"])
+    ) and not THEMES_MAINTENANCE.search(question)
+
+
+def rejeter_hors_perimetre(
+    exemples: list[dict], famille: str, part: float = PART_GARDEE, graine: int = 0
+) -> dict[str, int]:
+    """Garde un échantillon aléatoire des exemples hors périmètre et rejette les autres.
+
+    L'échantillon dépend seulement de la graine et des identifiants : relancer la règle
+    ne change rien. Les décisions humaines ne sont jamais touchées.
+    """
+    candidats = sorted(
+        (
+            e
+            for e in exemples
+            if e["famille"] == famille
+            and (
+                e["statut"] == "a_verifier" or e.get("verifie_par") == REGLE_AUTOMATIQUE
+            )
+            and hors_perimetre(e)
+        ),
+        key=lambda e: hashlib.sha256(f"{graine}:{e['id']}".encode()).hexdigest(),
+    )
+    gardes = round(len(candidats) * part)
+    for exemple in candidats[:gardes]:
+        if exemple["statut"] != "a_verifier":
+            # Une autre graine a pu le rejeter : la règle le rend à la vérification.
+            exemple.update(statut="a_verifier", verifie_par=None)
+            exemple.pop("motif", None)
+    rejetes = 0
+    for exemple in candidats[gardes:]:
+        if exemple["statut"] == "a_verifier":
+            exemple.update(
+                statut="rejete",
+                motif=MOTIF_HORS_PERIMETRE,
+                verifie_par=REGLE_AUTOMATIQUE,
+            )
+            rejetes += 1
+    return {"candidats": len(candidats), "gardes": gardes, "rejetes": rejetes}

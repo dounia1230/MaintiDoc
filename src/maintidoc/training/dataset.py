@@ -44,6 +44,21 @@ THEMES_PLAFONNES = re.compile(
     re.IGNORECASE,
 )
 PART_MAX_PLAFONNES = 0.10
+# Thèmes d'entretien, élargis aux imprimantes : encre, tête d'impression, alignement,
+# nettoyage, transport, dépannage, codes d'erreur et sécurité.
+THEMES_MAINTENANCE = re.compile(
+    THEMES_PRIORITAIRES.pattern
+    + r"|encre|\bink\b|t[êe]tes? d'impression|print ?heads?|\bbuses?\b|nozzles?"
+    r"|alignement|\balign|transport|entra[iî]nement du papier"
+    r"|alimentation (?:du |en )?papier|paper feed|\bjams?\b|\berreurs?\b|\berrors?\b"
+    r"|voyant|r[ée]servoir|\btanks?\b|rouleau|roller",
+    re.IGNORECASE,
+)
+# Hors du périmètre de la maintenance : Wi-Fi, réseau, pilotes et numérisation.
+THEMES_HORS_PERIMETRE = re.compile(
+    THEMES_PLAFONNES.pattern + r"|r[ée]seau|network|ethernet|adresse ip|ip address",
+    re.IGNORECASE,
+)
 # Jeux d'adaptation : seulement les documents lisibles par tous les comptes. Un modèle
 # entraîné sur un document réservé pourrait en restituer le contenu à un technicien.
 DROITS_JEU = ["technicien"]

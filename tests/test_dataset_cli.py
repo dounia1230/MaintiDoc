@@ -218,3 +218,22 @@ def test_cli_reranker_entrainer_un_essai_technique(commande, monkeypatch):
 def test_cli_reranker_evaluer_version_inconnue(commande):
     with pytest.raises(SystemExit, match="Version introuvable"):
         cli.main_reranker(["evaluer", "--version", "essai-technique-009"])
+
+
+def test_cli_rejeter_hors_perimetre(commande, capsys):
+    exemples = [
+        {
+            "id": f"w{i}",
+            "famille": "imprimante",
+            "statut": "a_verifier",
+            "question": "Comment activer le Wi-Fi Direct ?",
+            "positif": {"texte": "Wi-Fi Direct"},
+        }
+        for i in range(10)
+    ]
+    dataset.ecrire_exemples(dataset.chemin_exemples(), exemples)
+    cli.main(["rejeter-hors-perimetre", "--famille", "imprimante"])
+    assert "Hors périmètre : 10 · gardés : 1 · rejetés : 9" in capsys.readouterr().out
+    statuts = [e["statut"] for e in dataset.lire_exemples(dataset.chemin_exemples())]
+    assert statuts.count("rejete") == 9
+    assert not cli.chemin_verrou().exists()

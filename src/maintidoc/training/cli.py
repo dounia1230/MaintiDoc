@@ -59,6 +59,18 @@ def _analyseur() -> argparse.ArgumentParser:
     commandes.add_parser("negatifs", help="calcule les négatifs manquants")
     verifier = commandes.add_parser("verifier", help="vérification humaine")
     verifier.add_argument("--par", required=True, help="nom de la personne qui valide")
+    hors = commandes.add_parser(
+        "rejeter-hors-perimetre",
+        help="Wi-Fi, réseau, pilotes, numérisation : garde un échantillon, rejette le reste",
+    )
+    hors.add_argument("--famille", required=True, help="famille d'équipements")
+    hors.add_argument(
+        "--garder",
+        type=float,
+        default=verification.PART_GARDEE,
+        help="part gardée pour la vérification (0,10 par défaut)",
+    )
+    hors.add_argument("--graine", type=int, default=0, help="graine de l'échantillon")
     exporter = commandes.add_parser(
         "exporter", help="exports reranker et LLaMA-Factory"
     )
@@ -143,6 +155,17 @@ def _executer(arguments) -> None:
         print(
             f"Validés : {bilan['valide']} · rejetés : {bilan['rejete']} · "
             f"passés : {bilan['passe']}"
+        )
+    elif arguments.commande == "rejeter-hors-perimetre":
+        chemin = chemin_exemples()
+        exemples = lire_exemples(chemin)
+        bilan = verification.rejeter_hors_perimetre(
+            exemples, arguments.famille, arguments.garder, arguments.graine
+        )
+        ecrire_exemples(chemin, exemples)
+        print(
+            f"Hors périmètre : {bilan['candidats']} · gardés : {bilan['gardes']} · "
+            f"rejetés : {bilan['rejetes']}"
         )
     else:
         exemples = lire_exemples(chemin_exemples())
