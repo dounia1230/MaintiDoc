@@ -1,7 +1,8 @@
 """Comptes de MAINTiDOC en SQLite : rôle, sites et empreinte SHA-256 de la clé d'accès.
 
 Les clés ne sont affichées qu'une fois, à la création ; la base n'en garde que
-l'empreinte. Lancement : uv run maintidoc-comptes init [--remplacer]
+l'empreinte. Un compte peut aussi avoir des clés liées à un canal de messagerie
+(security.liaisons). Lancement : uv run maintidoc-comptes init [--remplacer]
 """
 
 import argparse
@@ -35,6 +36,21 @@ CREATE TABLE utilisateurs (
 );
 """
 
+# Liaisons à un canal (Telegram) : créées à la demande dans une base existante.
+TABLES_LIAISON = """
+CREATE TABLE IF NOT EXISTS codes_liaison (
+    code_sha256 TEXT PRIMARY KEY,
+    identifiant TEXT NOT NULL REFERENCES utilisateurs(identifiant),
+    expire_le TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cles_liaison (
+    cle_sha256 TEXT PRIMARY KEY,
+    identifiant TEXT NOT NULL REFERENCES utilisateurs(identifiant),
+    canal TEXT NOT NULL,
+    cree_le TEXT NOT NULL
+);
+"""
+
 
 def chemin_comptes() -> Path:
     return config.DATA / "securite" / "comptes.sqlite"
@@ -51,6 +67,7 @@ def ouvrir() -> sqlite3.Connection:
         raise FileNotFoundError(chemin)
     conn = sqlite3.connect(chemin)
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(TABLES_LIAISON)
     return conn
 
 
@@ -73,7 +90,9 @@ def compte_par_cle(cle: str) -> dict | None:
     empreinte = hacher(cle)
     with closing(ouvrir()) as conn:
         lignes = conn.execute(
-            "SELECT identifiant, role, sites, cle_sha256 FROM utilisateurs"
+            "SELECT identifiant, role, sites, cle_sha256 FROM utilisateurs "
+            "UNION ALL SELECT u.identifiant, u.role, u.sites, l.cle_sha256 "
+            "FROM cles_liaison l JOIN utilisateurs u USING (identifiant)"
         ).fetchall()
     trouve = None
     # Toutes les comparaisons sont faites, à temps constant.

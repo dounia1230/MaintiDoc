@@ -232,15 +232,14 @@ maintidoc/
 │   ├── agents/           state, nodes, graph, garantie, maintenance
 │   ├── mcp/              server, tools, client, maintenance_serveur, maintenance_outils
 │   ├── api/              main (FastAPI), client (HTTP), schemas
-│   ├── security/         identite, comptes, jetons
+│   ├── security/         identite, comptes, jetons, liaisons, limites
+│   ├── bot/              telegram (bot aiogram relié à l'API)
 │   └── database/         maintenance (SQLite du parc simulé)
-├── clients/              streamlit_app, cli, telegram_bot*
+├── clients/              streamlit_app, cli, telegram_bot
 ├── tests/
 ├── notebooks/
 └── docker-compose.yml
 ```
-
-`*` : module réservé à une étape suivante de la feuille de route.
 
 | Module | Responsabilité |
 | --- | --- |
@@ -267,14 +266,17 @@ maintidoc/
 | `mcp/maintenance_serveur.py`, `mcp/maintenance_outils.py` | Serveur MCP de maintenance simulé : identité signée, droits par site, création de ticket avec jeton et idempotence |
 | `mcp/client.py` | Clients MCP documentaire et de maintenance, indexation à distance et messages d'erreur |
 | `database/maintenance.py` | Base SQLite du parc simulé, initialisée depuis `data/maintenance/parc_demo.json` |
-| `api/main.py` | API FastAPI : `/health`, `/moi`, `/questions`, `/conversations/{id}/approbation`, `/equipements/{id}/historique`, `/equipements/{id}/tickets`, `/documents`, `/photos`, `/index` |
-| `api/client.py` | Client HTTP de l'API, avec la clé du compte, utilisé par Streamlit et les futurs bots |
+| `api/main.py` | API FastAPI : `/health`, `/moi`, `/questions`, `/conversations/{id}/approbation`, `/equipements/{id}/historique`, `/equipements/{id}/tickets`, `/documents`, `/photos`, `/index`, `/liaisons/code`, `/liaisons` ; limites d'appels par compte (429) |
+| `api/client.py` | Client HTTP de l'API, avec la clé du compte, utilisé par Streamlit et le bot Telegram |
 | `api/schemas.py` | Schémas de réponse (brouillon, ticket) partagés par l'API et l'export LLaMA-Factory |
 | `security/identite.py` | Compte de l'appelant (clé `Bearer`) et rôle technicien exigé |
 | `security/comptes.py` | Comptes de démonstration et commande `maintidoc-comptes` |
 | `security/jetons.py` | Assertions d'identité et jetons d'approbation HMAC, empreinte d'un brouillon |
+| `security/liaisons.py` | Codes de liaison à usage unique (10 minutes) et clés propres à Telegram, rattachées au compte |
+| `security/limites.py` | Limites d'appels par utilisateur sur une fenêtre glissante (API et bot) |
+| `bot/telegram.py` | Bot Telegram aiogram : commandes, liaison du compte, photo, brouillon et approbation |
 | `agents/` | État, nœuds, graphe LangGraph, branche maintenance et registre de garanties fictif |
-| `clients/streamlit_app.py`, `clients/cli.py` | Interface Streamlit et client terminal |
+| `clients/streamlit_app.py`, `clients/cli.py`, `clients/telegram_bot.py` | Interface Streamlit, client terminal et lanceur du bot |
 | `tests/` | Tests applicatifs, stockage Qdrant et intégration avec modèles réels |
 
 ## Installation du prototype actuel
@@ -503,6 +505,18 @@ uv run python -m maintidoc.agents.garantie PX200-0042
 ```
 
 `--photo` désigne un fichier dans `data/images/`, avec ou sans extension. `--compte` choisit le compte de démonstration (par défaut `tech.casa`) : ses droits décident des documents consultés. Le client terminal lit `MAINTIDOC_SECRET` dans `.env` pour signer l'identité. L'ingestion et les questions documentaires nécessitent Qdrant et Ollama. Ne pas exécuter plusieurs ingestions ou plusieurs serveurs MCP simultanément sur le même préfixe Qdrant.
+
+### Bot Telegram
+
+```powershell
+uv run maintidoc-bot   # exige TELEGRAM_BOT_TOKEN dans .env, l'API démarrée
+```
+
+1. Créez un bot avec @BotFather et copiez son jeton dans `.env` (`TELEGRAM_BOT_TOKEN`), jamais dans le dépôt.
+2. Dans Streamlit, connectez-vous puis cliquez sur « Lier mon compte Telegram » : un code à usage unique, valable 10 minutes, s'affiche.
+3. Envoyez au bot `/start CODE`. L'API consomme le code et émet une clé propre à Telegram, rattachée au compte ; le bot la garde dans `data/securite/telegram.sqlite` (ignoré par git). Réinitialiser les comptes (`maintidoc-comptes init --remplacer`) annule les liaisons.
+
+Commandes : `/ask question`, une photo avec la légende `/analyze question` (ou la photo, puis `/analyze question`), `/history IMP-CASA-01`, `/tickets P-101`, `/create_ticket IMP-CASA-01 description`, puis `/approve` ou `/cancel` sur le brouillon affiché. Le bot n'a aucun droit propre : l'API vérifie le rôle, les sites, les droits documentaires et l'approbation de chaque demande. Messages limités à `LIMITE_BOT_MINUTE` par utilisateur et par minute ; l'API limite aussi chaque compte (`LIMITE_QUESTIONS_MINUTE`, `LIMITE_REQUETES_MINUTE`) et répond 429 au-delà.
 
 ### Jeu d'adaptation du reranker
 

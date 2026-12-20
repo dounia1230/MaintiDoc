@@ -32,6 +32,13 @@ MAINTENANCE_MCP_URL = os.getenv("MAINTENANCE_MCP_URL", "http://127.0.0.1:24002/m
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8010")
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
 LONGUEUR_MAX_QUESTION = 2000
+# Limites d'appels par utilisateur et par minute : questions (modèle), toutes les
+# requêtes authentifiées de l'API, messages reçus par le bot.
+LIMITE_QUESTIONS_MINUTE = int(os.getenv("LIMITE_QUESTIONS_MINUTE", "10"))
+LIMITE_REQUETES_MINUTE = int(os.getenv("LIMITE_REQUETES_MINUTE", "120"))
+LIMITE_BOT_MINUTE = int(os.getenv("LIMITE_BOT_MINUTE", "20"))
+# Bot Telegram : jeton donné par @BotFather (secret, dans .env uniquement).
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 
 
 def signature_vision() -> str:

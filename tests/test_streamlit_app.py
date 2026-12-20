@@ -83,6 +83,7 @@ def interface(monkeypatch):
         cles=[],
         photos=[],
         references=[],
+        codes=[],
         approbations=[],
         consultations=[],
         reponse_approbation=None,
@@ -124,6 +125,10 @@ def interface(monkeypatch):
     def importer_document(nom, contenu, *, cle):
         simule.imports.append((nom, contenu))
         return "manuel_abc.pdf"
+
+    def code_liaison(*, cle):
+        simule.codes.append(cle)
+        return {"code": "ABCD2345", "expire_le": "2026-12-20T01:10:00Z"}
 
     def importer_photo(nom, contenu, *, cle):
         simule.photos.append((nom, contenu, cle))
@@ -195,6 +200,7 @@ def interface(monkeypatch):
     monkeypatch.setattr(api_client, "poser_question", poser_question)
     monkeypatch.setattr(api_client, "importer_document", importer_document)
     monkeypatch.setattr(api_client, "importer_photo", importer_photo)
+    monkeypatch.setattr(api_client, "code_liaison", code_liaison)
     monkeypatch.setattr(api_client, "indexer", indexer)
     monkeypatch.setattr(api_client, "documents_indexes", documents_indexes)
     monkeypatch.setattr(api_client, "approuver", approuver)
@@ -552,3 +558,17 @@ def test_photo_refusee_affiche_l_erreur(interface, monkeypatch):
     assert not app.exception
     assert "Formats acceptés" in app.code[0].value
     assert simule.questions == []
+
+
+def test_code_de_liaison_telegram_affiche_a_la_demande(interface):
+    app, simule = interface
+    connecter(app, "cle-tech")
+    assert simule.codes == []  # aucun code sans demande explicite
+    app.button(key="lier_telegram").click().run()
+    assert not app.exception
+    assert simule.codes == ["cle-tech"]
+    assert app.sidebar.code[0].value == "/start ABCD2345"
+    assert any(
+        "Expire à" in legende.value and "usage unique" in legende.value
+        for legende in app.sidebar.caption
+    )

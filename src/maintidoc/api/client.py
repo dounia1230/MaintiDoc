@@ -42,8 +42,11 @@ def _entetes(cle: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {cle}"}
 
 
-def _appeler(methode: str, route: str, timeout: float, cle: str, **options) -> dict:
-    entetes = _entetes(cle)
+def _appeler(
+    methode: str, route: str, timeout: float, cle: str | None, **options
+) -> dict:
+    # cle=None : route publique (liaison d'un canal par code).
+    entetes = _entetes(cle) if cle is not None else {}
     try:
         with _client(timeout) as client:
             reponse = client.request(methode, route, headers=entetes, **options)
@@ -120,6 +123,16 @@ def importer_photo(nom: str, contenu: bytes, *, cle: str) -> str:
     type_mime = mimetypes.guess_type(nom)[0] or "application/octet-stream"
     fichier = {"fichier": (nom, contenu, type_mime)}
     return _appeler("POST", "/photos", 30, cle, files=fichier)["reference"]
+
+
+def code_liaison(*, cle: str) -> dict:
+    """Code à usage unique pour lier un canal (Telegram) au compte connecté."""
+    return _appeler("POST", "/liaisons/code", 30, cle)
+
+
+def lier_compte(code: str, canal: str = "telegram") -> dict:
+    """Échange un code de liaison contre une clé du canal : {"cle", "compte"}."""
+    return _appeler("POST", "/liaisons", 30, None, json={"code": code, "canal": canal})
 
 
 def indexer(*, cle: str) -> str:

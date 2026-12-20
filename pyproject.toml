@@ -31,6 +31,7 @@ dependencies = [
     "torchvision>=0.29.1",
     "bitsandbytes>=0.51 ; sys_platform != 'darwin'",
     "peft>=0.17",
+    "aiogram>=3.15,<4",
 ]
 
 [project.scripts]
@@ -41,6 +42,7 @@ maintidoc-api = "maintidoc.api.main:main"
 maintidoc-dataset = "maintidoc.training.cli:main"
 maintidoc-reranker = "maintidoc.training.cli:main_reranker"
 maintidoc-comptes = "maintidoc.security.comptes:main"
+maintidoc-bot = "maintidoc.bot.telegram:main"
 
 # PyTorch avec CUDA 13.2 sous Windows et Linux (GPU NVIDIA, pilote récent) ;
 # les mêmes roues tournent aussi sur CPU. macOS garde les roues de PyPI.

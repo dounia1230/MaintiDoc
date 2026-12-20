@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -9,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StringConstraints
 from qdrant_client.http.exceptions import ApiException
@@ -25,6 +26,8 @@ from maintidoc.api.schemas import (
 )
 from maintidoc.config import (
     API_URL,
+    LIMITE_QUESTIONS_MINUTE,
+    LIMITE_REQUETES_MINUTE,
     LONGUEUR_MAX_QUESTION,
     MCP_URL,
     OLLAMA_URL,
@@ -44,19 +47,54 @@ from maintidoc.retrieval.figures import (
     sources_reponse,
 )
 from maintidoc.retrieval.vector_store import manuels_indexes
+from maintidoc.security import liaisons
 from maintidoc.security.identite import (
     Utilisateur,
     gestionnaire_corpus,
     utilisateur_courant,
 )
 from maintidoc.security.jetons import SecretAbsent, jeton_approbation
+from maintidoc.security.limites import LimiteDebit
 from maintidoc.security.roles import droits_lisibles, peut_creer_ticket
 
 app = FastAPI(
     title="MAINTiDOC",
     description="Questions documentaires sourcées, imports de manuels et de photos.",
 )
-Identite = Annotated[Utilisateur, Depends(utilisateur_courant)]
+# Limites par compte : toutes les requêtes authentifiées, et plus bas les questions,
+# qui sollicitent le modèle.
+LIMITE_REQUETES = LimiteDebit(LIMITE_REQUETES_MINUTE, 60)
+LIMITE_QUESTIONS = LimiteDebit(LIMITE_QUESTIONS_MINUTE, 60)
+# Essais de code de liaison, par adresse : un code de 8 caractères ne se devine pas.
+LIMITE_LIAISONS = LimiteDebit(10, 60)
+
+
+def refuser_si_trop(limite: LimiteDebit, cle: str) -> None:
+    attente = limite.attente(cle)
+    if attente > 0:
+        secondes = math.ceil(attente)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Trop de requêtes : réessayez dans {secondes} s.",
+            headers={"Retry-After": str(secondes)},
+        )
+
+
+def utilisateur_limite(
+    utilisateur: Annotated[Utilisateur, Depends(utilisateur_courant)],
+) -> Utilisateur:
+    refuser_si_trop(LIMITE_REQUETES, utilisateur.identifiant)
+    return utilisateur
+
+
+Identite = Annotated[Utilisateur, Depends(utilisateur_limite)]
+
+
+def question_limitee(utilisateur: Identite) -> Utilisateur:
+    refuser_si_trop(LIMITE_QUESTIONS, utilisateur.identifiant)
+    return utilisateur
+
+
 # Modifier le corpus partagé (import de PDF, indexation) : chef d'équipe ou admin.
 GestionnaireCorpus = Annotated[Utilisateur, Depends(gestionnaire_corpus)]
 
@@ -122,6 +160,21 @@ class Message(BaseModel):
     message: str
 
 
+class DemandeLiaison(BaseModel):
+    code: Annotated[str, StringConstraints(strip_whitespace=True, max_length=32)]
+    canal: Literal["telegram"] = "telegram"
+
+
+class CodeLiaison(BaseModel):
+    code: str
+    expire_le: datetime
+
+
+class Liaison(BaseModel):
+    cle: str
+    compte: Compte
+
+
 async def verifier_services(client: httpx.AsyncClient) -> dict[str, bool]:
     """Un service est joignable dès qu'il renvoie une réponse HTTP, même une erreur."""
     adresses = {
@@ -155,7 +208,10 @@ def moi(utilisateur: Identite):
 
 
 @app.post("/questions", response_model=Reponse)
-async def poser_question(demande: Question, utilisateur: Identite):
+async def poser_question(
+    demande: Question,
+    utilisateur: Annotated[Utilisateur, Depends(question_limitee)],
+):
     # Une référence invalide est signalée avant tout appel au modèle.
     if demande.photo_reference:
         try:
@@ -311,6 +367,29 @@ async def indexer(utilisateur: GestionnaireCorpus):
         return {"message": await indexer_manuels(utilisateur.identifiant)}
     except Exception as erreur:
         raise HTTPException(status_code=502, detail=message_erreur(erreur)) from erreur
+
+
+@app.post("/liaisons/code", response_model=CodeLiaison, status_code=201)
+def code_liaison(utilisateur: Identite):
+    code, expire_le = liaisons.creer_code(utilisateur.identifiant)
+    return {"code": code, "expire_le": expire_le}
+
+
+@app.post("/liaisons", response_model=Liaison, status_code=201)
+def lier_canal(demande: DemandeLiaison, requete: Request):
+    """Route publique : le code à usage unique tient lieu d'authentification."""
+    refuser_si_trop(LIMITE_LIAISONS, requete.client.host if requete.client else "")
+    try:
+        resultat = liaisons.utiliser_code(demande.code, demande.canal)
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=503,
+            detail="Aucun compte configuré : lancez uv run maintidoc-comptes init.",
+        ) from None
+    if resultat is None:
+        raise HTTPException(status_code=400, detail=liaisons.CODE_INVALIDE)
+    cle, compte = resultat
+    return {"cle": cle, "compte": compte}
 
 
 def main():
