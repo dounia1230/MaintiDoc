@@ -13,7 +13,7 @@ from aides_dataset import (
     vecteurs_distincts,
 )
 from maintidoc import config
-from maintidoc.training import cli, dataset, negatifs
+from maintidoc.training import cli, dataset, negatifs, verification
 
 
 @pytest.fixture
@@ -257,3 +257,54 @@ def test_cli_generer_maintenance_seulement(commande):
     # Seul le passage sur le réservoir relève de l'entretien.
     assert len(exemples) == 3
     assert {e["citation"]["page"] for e in exemples} == {3}
+
+
+def test_cli_lots_verification_d_un_lot_et_fusion(commande, capsys):
+    exemples = [
+        {
+            "id": f"e{i}",
+            "element": f"e{i}",
+            "split": "train",
+            "statut": "a_verifier",
+            "langue": "fr",
+            "type": "texte",
+            "question": "Q ?",
+            "reponse": "R.",
+            "citation": {"fichier": "epson_guide.pdf", "page": 3},
+            "image": None,
+            "positif": {"texte": "P"},
+            "negatifs": [],
+            "verifie_par": None,
+            "origine": "generee",
+        }
+        for i in range(12)
+    ]
+    dataset.ecrire_exemples(dataset.chemin_exemples(), exemples)
+    cli.main(["lots", "--nombre", "3"])
+    lot = dataset.chemin_exemples().parent / "lots" / "lot-2-sur-3.jsonl"
+    assert f"{lot}" in capsys.readouterr().out
+    reel = verification.verifier
+    commande.setattr(
+        verification,
+        "verifier",
+        lambda chemin, par, **options: reel(
+            chemin, par, lire=lambda invite: "v", ecrire=lambda m: None, **options
+        ),
+    )
+    # Pendant qu'un membre vérifie son lot, le jeu principal reste libre.
+    dataset.chemin_exemples().with_name("exemples.verrou").touch()
+    cli.main(["verifier", "--par", "Amine", "--fichier", str(lot)])
+    dataset.chemin_exemples().with_name("exemples.verrou").unlink()
+    cli.main(["fusionner", str(lot)])
+    assert "Fusionnés :" in capsys.readouterr().out
+    resultat = dataset.lire_exemples(dataset.chemin_exemples())
+    valides = [e for e in resultat if e["statut"] == "valide"]
+    assert valides and all(e["verifie_par"] == "Amine" for e in valides)
+    assert len(valides) == len(dataset.lire_exemples(lot))
+
+
+@pytest.mark.parametrize("lot", ["0/4", "5/4", "2", "a/b"])
+def test_cli_lot_invalide_refuse(commande, capsys, lot):
+    with pytest.raises(SystemExit):
+        cli.main(["verifier", "--par", "Amine", "--lot", lot])
+    assert "K/N" in capsys.readouterr().err

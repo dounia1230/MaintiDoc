@@ -96,6 +96,9 @@ def test_fin_de_saisie_ou_ctrl_c_arrete_sans_perte(tmp_path, interruption):
 
 def test_image_ouverte_puis_meme_exemple(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA", tmp_path)
+    image = tmp_path / "processed" / "figures" / "m" / "p.png"
+    image.parent.mkdir(parents=True)
+    image.write_bytes(b"png")
     ouverts = []
     _, resultat, _ = lancer(
         tmp_path,
@@ -228,3 +231,123 @@ def test_rejet_hors_perimetre_reproductible_et_idempotent():
     autre = jeu_wifi()
     verification.rejeter_hors_perimetre(autre, "imprimante", graine=7)
     assert gardes != {e["id"] for e in autre if e["statut"] == "a_verifier"}
+
+
+def jeu_lots():
+    # Deux questions par passage : elles doivent rester dans le même lot.
+    return [
+        ex(f"e{i:02d}_{langue}", element=f"e{i:02d}", famille="imprimante")
+        for i in range(20)
+        for langue in ("fr1", "en1")
+    ]
+
+
+def test_lots_complets_disjoints_et_stables():
+    exemples = jeu_lots()
+    lots = [verification.lot_de(e, 4) for e in exemples]
+    assert set(lots) == {1, 2, 3, 4}
+    assert lots == [verification.lot_de(e, 4) for e in jeu_lots()]
+    par_element = {}
+    for exemple, lot in zip(exemples, lots):
+        par_element.setdefault(exemple["element"], set()).add(lot)
+    assert all(len(lots) == 1 for lots in par_element.values())
+
+
+def test_verifier_un_seul_lot(tmp_path):
+    exemples = jeu_lots()
+    du_lot = [e["id"] for e in exemples if verification.lot_de(e, 2) == 1]
+    bilan, resultat, sorties = lancer(
+        tmp_path, exemples, ["v"] * len(du_lot), lot=(1, 2)
+    )
+    assert sorties[0] == f"{len(du_lot)} exemples à vérifier dans le lot 1/2."
+    assert bilan["valide"] == len(du_lot)
+    valides = {i for i, e in resultat.items() if e["statut"] == "valide"}
+    assert valides == set(du_lot)
+
+
+def verifier_fichier(chemin, par, saisies):
+    reponses = iter(saisies)
+    return verification.verifier(
+        chemin, par, lire=lambda invite: next(reponses), ecrire=lambda m: None
+    )
+
+
+def test_lots_exportes_puis_decisions_fusionnees(tmp_path):
+    principal = tmp_path / "exemples.jsonl"
+    dataset.ecrire_exemples(principal, jeu_lots() + [ex("fait", statut="valide")])
+    fichiers = verification.exporter_lots(
+        dataset.lire_exemples(principal), 2, tmp_path / "lots"
+    )
+    assert [chemin.name for chemin, _ in fichiers] == [
+        "lot-1-sur-2.jsonl",
+        "lot-2-sur-2.jsonl",
+    ]
+    assert sum(nombre for _, nombre in fichiers) == 40
+    (lot1, n1), (lot2, n2) = fichiers
+    verifier_fichier(lot1, "Amine", ["q", "Où se trouve le bac papier ?"] + ["v"] * n1)
+    verifier_fichier(lot2, "Sara", ["r"] + ["s"] * n2)
+    bilan = verification.fusionner(principal, [lot1, lot2])
+    assert bilan == {
+        "fusionnes": n1 + 1,
+        "deja": 0,
+        "conflits": [],
+        "inconnus": [],
+        "sans_nom": [],
+    }
+    resultat = {e["id"]: e for e in dataset.lire_exemples(principal)}
+    corrige = next(e for e in resultat.values() if e["origine"] == "corrigee")
+    assert corrige["question"] == "Où se trouve le bac papier ?"
+    assert corrige["verifie_par"] == "Amine" and corrige["negatifs"] is None
+    rejete = [e for e in resultat.values() if e["statut"] == "rejete"]
+    assert len(rejete) == 1 and rejete[0]["verifie_par"] == "Sara"
+    # Les exemples passés restent à vérifier, la décision existante est intacte.
+    assert sum(e["statut"] == "a_verifier" for e in resultat.values()) == n2 - 1
+    assert resultat["fait"]["statut"] == "valide"
+
+
+def test_fusion_conflits_inconnus_sans_nom_et_idempotence(tmp_path):
+    principal = tmp_path / "exemples.jsonl"
+    dataset.ecrire_exemples(
+        principal,
+        [ex("a"), ex("b"), ex("c", statut="rejete", verifie_par="Sara")],
+    )
+    lot = tmp_path / "lot.jsonl"
+    dataset.ecrire_exemples(
+        lot,
+        [
+            ex("a", statut="valide", verifie_par="Amine"),
+            ex("b", statut="valide", verifie_par=None),
+            ex("c", statut="valide", verifie_par="Amine"),
+            ex("z", statut="valide", verifie_par="Amine"),
+        ],
+    )
+    bilan = verification.fusionner(principal, [lot])
+    assert bilan == {
+        "fusionnes": 1,
+        "deja": 0,
+        "conflits": ["c"],
+        "inconnus": ["z"],
+        "sans_nom": ["b"],
+    }
+    resultat = {e["id"]: e for e in dataset.lire_exemples(principal)}
+    assert (
+        resultat["c"]["statut"] == "rejete" and resultat["c"]["verifie_par"] == "Sara"
+    )
+    assert resultat["b"]["statut"] == "a_verifier"
+    assert verification.fusionner(principal, [lot])["deja"] == 1
+
+
+def test_image_absente_de_la_machine_signalee_sans_arret(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    ouverts = []
+    _, resultat, sorties = lancer(
+        tmp_path,
+        [ex("a", image="processed/figures/m/absente.png")],
+        ["i", "v"],
+        ouvrir=ouverts.append,
+    )
+    assert ouverts == []
+    assert (
+        "Image absente sur cette machine : processed/figures/m/absente.png" in sorties
+    )
+    assert resultat["a"]["statut"] == "valide"

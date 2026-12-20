@@ -60,18 +60,28 @@ def verifier(
     lire: Callable[[str], str] = input,
     ecrire: Callable[[str], None] = print,
     ouvrir: Callable[[Path], None] = ouvrir_fichier,
+    lot: tuple[int, int] | None = None,
 ) -> dict[str, int]:
-    """Présente les exemples à vérifier (test, puis val, puis train) et enregistre chaque choix."""
+    """Présente les exemples à vérifier (test, puis val, puis train) et enregistre chaque choix.
+
+    lot (K, N) limite la session au lot K sur N (voir lot_de).
+    """
     par = par.strip()
     if not par:
         raise ValueError("Indiquez votre nom avec --par.")
     exemples = lire_exemples(chemin)
     a_verifier = sorted(
-        (e for e in exemples if e["statut"] == "a_verifier"),
+        (
+            e
+            for e in exemples
+            if e["statut"] == "a_verifier"
+            and (lot is None or lot_de(e, lot[1]) == lot[0])
+        ),
         key=lambda e: (ORDRE_PARTIES.get(e["split"], len(ORDRE_PARTIES)), e["id"]),
     )
     bilan = {"valide": 0, "rejete": 0, "passe": 0}
-    ecrire(f"{len(a_verifier)} exemples à vérifier.")
+    dans_le_lot = f" dans le lot {lot[0]}/{lot[1]}" if lot else ""
+    ecrire(f"{len(a_verifier)} exemples à vérifier{dans_le_lot}.")
     try:
         for exemple in a_verifier:
             _afficher(exemple, ecrire)
@@ -83,10 +93,14 @@ def verifier(
                     bilan["passe"] += 1
                     break
                 if touche == "i":
-                    if exemple.get("image"):
-                        ouvrir(config.DATA / exemple["image"])
-                    else:
+                    image = exemple.get("image")
+                    if not image:
                         ecrire("Pas d'image pour cet exemple.")
+                    elif not (config.DATA / image).is_file():
+                        # Un lot vérifié sur une autre machine n'a pas les images.
+                        ecrire(f"Image absente sur cette machine : {image}")
+                    else:
+                        ouvrir(config.DATA / image)
                     continue
                 if touche == "q":
                     nouvelle = lire("Nouvelle question : ").strip()
@@ -170,3 +184,78 @@ def rejeter_hors_perimetre(
             )
             rejetes += 1
     return {"candidats": len(candidats), "gardes": gardes, "rejetes": rejetes}
+
+
+def lot_de(exemple: dict, nombre: int) -> int:
+    """Lot de 1 à nombre, tiré du passage : ses questions fr et en restent ensemble.
+
+    Le lot ne dépend que du passage, jamais des autres exemples : il ne change pas
+    quand des exemples sont vérifiés ou ajoutés.
+    """
+    cle = exemple.get("element") or exemple["id"]
+    return int(hashlib.sha256(cle.encode()).hexdigest(), 16) % nombre + 1
+
+
+def exporter_lots(
+    exemples: list[dict], nombre: int, dossier: Path
+) -> list[tuple[Path, int]]:
+    """Un fichier par lot (lot-K-sur-N.jsonl) avec ses exemples à vérifier."""
+    fichiers = []
+    for numero in range(1, nombre + 1):
+        du_lot = [
+            e
+            for e in exemples
+            if e["statut"] == "a_verifier" and lot_de(e, nombre) == numero
+        ]
+        chemin = dossier / f"lot-{numero}-sur-{nombre}.jsonl"
+        ecrire_exemples(chemin, du_lot)
+        fichiers.append((chemin, len(du_lot)))
+    return fichiers
+
+
+DECISIONS = ("valide", "rejete")
+CHAMPS_DECISION = ("statut", "verifie_par", "question", "reponse", "motif")
+
+
+def _decision(exemple: dict) -> tuple:
+    return tuple(exemple.get(champ) for champ in CHAMPS_DECISION)
+
+
+def fusionner(chemin: Path, fichiers: list[Path]) -> dict:
+    """Reporte dans le jeu principal les décisions prises dans des lots.
+
+    Seuls les exemples encore à vérifier reçoivent une décision ; une décision déjà
+    enregistrée n'est jamais remplacée, elle est signalée comme conflit si elle diffère.
+    Une décision sans verifie_par est refusée.
+    """
+    exemples = lire_exemples(chemin)
+    index = {e["id"]: e for e in exemples}
+    bilan = {"fusionnes": 0, "deja": 0, "conflits": [], "inconnus": [], "sans_nom": []}
+    for fichier in fichiers:
+        for decide in lire_exemples(fichier):
+            if decide["statut"] not in DECISIONS:
+                continue
+            identifiant = decide["id"]
+            cible = index.get(identifiant)
+            if not (decide.get("verifie_par") or "").strip():
+                bilan["sans_nom"].append(identifiant)
+            elif cible is None:
+                bilan["inconnus"].append(identifiant)
+            elif cible["statut"] != "a_verifier":
+                if _decision(cible) == _decision(decide):
+                    bilan["deja"] += 1
+                else:
+                    bilan["conflits"].append(identifiant)
+            else:
+                if decide["question"] != cible["question"]:
+                    # Question corrigée : ses négatifs sont à recalculer.
+                    cible["negatifs"] = None
+                    cible["positif"]["score_base"] = None
+                for champ in CHAMPS_DECISION:
+                    if champ in decide:
+                        cible[champ] = decide[champ]
+                cible["origine"] = decide.get("origine", cible.get("origine"))
+                bilan["fusionnes"] += 1
+    if bilan["fusionnes"]:
+        ecrire_exemples(chemin, exemples)
+    return bilan

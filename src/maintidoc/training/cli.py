@@ -34,6 +34,19 @@ REPRISE = (
 )
 
 
+def lot(texte: str) -> tuple[int, int]:
+    """« K/N » : le lot K sur N, avec 1 ≤ K ≤ N."""
+    try:
+        numero, nombre = (int(partie) for partie in texte.split("/"))
+    except ValueError:
+        numero, nombre = 0, 0
+    if not 1 <= numero <= nombre:
+        raise argparse.ArgumentTypeError(
+            f"lot invalide : « {texte} » ; attendu K/N, par exemple 1/4"
+        )
+    return numero, nombre
+
+
 def _analyseur() -> argparse.ArgumentParser:
     analyseur = argparse.ArgumentParser(
         prog="maintidoc-dataset",
@@ -64,6 +77,25 @@ def _analyseur() -> argparse.ArgumentParser:
     commandes.add_parser("negatifs", help="calcule les négatifs manquants")
     verifier = commandes.add_parser("verifier", help="vérification humaine")
     verifier.add_argument("--par", required=True, help="nom de la personne qui valide")
+    verifier.add_argument(
+        "--lot", type=lot, help="seulement le lot K sur N, par exemple 1/4"
+    )
+    verifier.add_argument(
+        "--fichier",
+        type=Path,
+        help="fichier de lot à vérifier au lieu du jeu principal",
+    )
+    lots = commandes.add_parser(
+        "lots", help="un fichier par lot d'exemples à vérifier, pour chaque membre"
+    )
+    lots.add_argument("--nombre", type=int, required=True, help="nombre de lots")
+    lots.add_argument(
+        "--dossier", type=Path, help="dossier des lots (data/datasets/reranker/lots)"
+    )
+    fusion = commandes.add_parser(
+        "fusionner", help="reporte dans le jeu les décisions prises dans des lots"
+    )
+    fusion.add_argument("fichiers", nargs="+", type=Path, help="fichiers de lots")
     hors = commandes.add_parser(
         "rejeter-hors-perimetre",
         help="Wi-Fi, réseau, pilotes, numérisation : garde un échantillon, rejette le reste",
@@ -157,11 +189,36 @@ def _executer(arguments) -> None:
         _, elements, _, groupes = _lire_index()
         print(f"Négatifs calculés : {_completer(elements, groupes)}")
     elif arguments.commande == "verifier":
-        bilan = verification.verifier(chemin_exemples(), arguments.par)
+        bilan = verification.verifier(
+            arguments.fichier or chemin_exemples(), arguments.par, lot=arguments.lot
+        )
         print(
             f"Validés : {bilan['valide']} · rejetés : {bilan['rejete']} · "
             f"passés : {bilan['passe']}"
         )
+    elif arguments.commande == "lots":
+        if arguments.nombre < 1:
+            raise ValueError("--nombre doit valoir au moins 1.")
+        dossier = arguments.dossier or chemin_exemples().with_name("lots")
+        fichiers = verification.exporter_lots(
+            lire_exemples(chemin_exemples()), arguments.nombre, dossier
+        )
+        for chemin, nombre in fichiers:
+            print(f"{chemin} : {nombre} exemples à vérifier")
+    elif arguments.commande == "fusionner":
+        bilan = verification.fusionner(chemin_exemples(), arguments.fichiers)
+        print(
+            f"Fusionnés : {bilan['fusionnes']} · déjà présents : {bilan['deja']} · "
+            f"conflits : {len(bilan['conflits'])} · inconnus : {len(bilan['inconnus'])} · "
+            f"sans verifie_par : {len(bilan['sans_nom'])}"
+        )
+        for nom, cle in (
+            ("Conflits (décision différente déjà enregistrée)", "conflits"),
+            ("Inconnus du jeu principal", "inconnus"),
+            ("Décisions sans verifie_par, ignorées", "sans_nom"),
+        ):
+            if bilan[cle]:
+                print(f"{nom} : {', '.join(bilan[cle])}")
     elif arguments.commande == "rejeter-hors-perimetre":
         chemin = chemin_exemples()
         exemples = lire_exemples(chemin)
@@ -187,9 +244,13 @@ def _executer(arguments) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     arguments = _analyseur().parse_args(argv)
+    # Lecture seule, ou fichier de lot : le jeu principal n'est pas écrit, et les
+    # écritures atomiques le gardent cohérent pendant les autres commandes.
+    sans_verrou = arguments.commande in ("exporter", "lots") or (
+        arguments.commande == "verifier" and arguments.fichier
+    )
     try:
-        if arguments.commande == "exporter":
-            # Lecture seule : les écritures atomiques gardent le fichier cohérent.
+        if sans_verrou:
             _executer(arguments)
         else:
             with _verrou():
