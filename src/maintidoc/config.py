@@ -19,6 +19,11 @@ CLIP_CHECKPOINT = os.getenv("CLIP_CHECKPOINT", "laion5b_s13b_b90k")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3")
 EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "1024"))
 VISION_MODEL = os.getenv("VISION_MODEL", CHAT_MODEL)
+# Description des images (figures à l'indexation, photo à la question) : Ollama par
+# défaut ; qwen_vl charge Qwen2.5-VL 4 bits sur le GPU, avec un adaptateur LoRA facultatif.
+VLM_BACKEND = os.getenv("VLM_BACKEND", "ollama").strip().lower()
+QWEN_VL_MODEL = os.getenv("QWEN_VL_MODEL", "unsloth/Qwen2.5-VL-3B-Instruct-bnb-4bit")
+QWEN_VL_ADAPTATEUR = os.getenv("QWEN_VL_ADAPTATEUR") or None
 QDRANT_URL = os.getenv("QDRANT_URL", "http://127.0.0.1:6333")
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY") or None
 QDRANT_PREFIX = os.getenv("QDRANT_PREFIX", "maintidoc")
@@ -27,6 +32,17 @@ MAINTENANCE_MCP_URL = os.getenv("MAINTENANCE_MCP_URL", "http://127.0.0.1:24002/m
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8010")
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
 LONGUEUR_MAX_QUESTION = 2000
+
+
+def signature_vision() -> str:
+    """Modèle qui décrit les images : clé du cache des descriptions et de l'index.
+
+    Avec Ollama, la signature reste VISION_MODEL : descriptions et index existants restent
+    valables. Lue au moment de l'appel, pour suivre les réglages remplacés dans les tests.
+    """
+    if VLM_BACKEND == "ollama":
+        return VISION_MODEL
+    return f"{VLM_BACKEND}:{QWEN_VL_MODEL}:{QWEN_VL_ADAPTATEUR or ''}"
 
 
 def _active(nom: str) -> bool:

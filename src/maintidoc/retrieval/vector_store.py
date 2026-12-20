@@ -16,7 +16,7 @@ from maintidoc.config import (
     QDRANT_API_KEY,
     QDRANT_PREFIX,
     QDRANT_URL,
-    VISION_MODEL,
+    signature_vision,
 )
 
 AUCUN_DROIT = "aucun_droit"
@@ -24,7 +24,8 @@ AUCUN_DROIT = "aucun_droit"
 
 def cle_index():
     # v3 : métadonnées documentaires (famille, équipement, version, droits d'accès).
-    configuration = f"v3:{EMBEDDING_MODEL}:{EMBEDDING_DIM}:{VISION_MODEL}:{CLIP_MODEL}:{CLIP_CHECKPOINT}"
+    # Avec Ollama, signature_vision() vaut VISION_MODEL : la clé reste la même.
+    configuration = f"v3:{EMBEDDING_MODEL}:{EMBEDDING_DIM}:{signature_vision()}:{CLIP_MODEL}:{CLIP_CHECKPOINT}"
     return hashlib.sha256(configuration.encode()).hexdigest()[:12]
 
 
@@ -83,7 +84,7 @@ def publier_index(version, compteurs):
                     **compteurs,
                     "embedding_model": EMBEDDING_MODEL,
                     "embedding_dim": EMBEDDING_DIM,
-                    "vision_model": VISION_MODEL,
+                    "vision_model": signature_vision(),
                     "clip_model": CLIP_MODEL,
                     "clip_checkpoint": CLIP_CHECKPOINT,
                 },
