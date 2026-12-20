@@ -191,6 +191,12 @@ def _analyseur_reranker() -> argparse.ArgumentParser:
     entrainer.add_argument(
         "--taux", type=float, default=2e-5, help="taux d'apprentissage"
     )
+    entrainer.add_argument(
+        "--max-steps",
+        type=int,
+        dest="pas_max",
+        help="arrêt après N pas (essai de la chaîne)",
+    )
     evaluer = commandes.add_parser(
         "evaluer", help="nDCG@5 et MRR@10 sur la partie test"
     )
@@ -202,7 +208,9 @@ def _analyseur_reranker() -> argparse.ArgumentParser:
 
 def _executer_reranker(arguments) -> None:
     if arguments.commande == "entrainer":
-        reglages = train.Reglages(epochs=arguments.epochs, taux=arguments.taux)
+        reglages = train.Reglages(
+            epochs=arguments.epochs, taux=arguments.taux, pas_max=arguments.pas_max
+        )
         exemples = lire_exemples(chemin_exemples())
         _, elements, _, groupes = _lire_index()
         corpus, base = preparer_corpus(elements, groupes), base_documentaire()

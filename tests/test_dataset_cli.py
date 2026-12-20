@@ -193,12 +193,22 @@ def test_cli_reranker_entrainer_un_essai_technique(commande, monkeypatch):
 
     def faux_lancement(colonnes, validation, args, reglages, sortie):
         assert reglages.epochs == 1 and reglages.taux == 1e-5
+        assert reglages.pas_max == 20
         assert len(validation) == 1 and validation[0]["documents"]
         return {"score_val_initial": 0.4, "meilleur_score": 0.5}
 
     monkeypatch.setattr(train, "_lancer", faux_lancement)
     cli.main_reranker(
-        ["entrainer", "--essai-technique", "--epochs", "1", "--taux", "1e-5"]
+        [
+            "entrainer",
+            "--essai-technique",
+            "--epochs",
+            "1",
+            "--taux",
+            "1e-5",
+            "--max-steps",
+            "20",
+        ]
     )
     assert (
         train.dossier_versions() / "essai-technique-001" / "entrainement.json"

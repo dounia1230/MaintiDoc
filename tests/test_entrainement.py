@@ -146,6 +146,16 @@ def test_reglages_memoire_et_selection_du_meilleur(tmp_path, monkeypatch):
     assert args["report_to"] == "none"
 
 
+def test_pas_max_arrete_l_essai_et_cale_les_evaluations(tmp_path, monkeypatch):
+    monkeypatch.setattr(train.importlib.util, "find_spec", lambda nom: None)
+    args = train.arguments(train.Reglages(pas_max=20), tmp_path, etapes_par_epoch=30)
+    assert args["max_steps"] == 20
+    # Trois évaluations dans les 20 pas, et non tous les 10 pas d'une epoch de 30.
+    assert args["eval_steps"] == 6 and args["save_steps"] == 6
+    sans_limite = train.arguments(train.Reglages(), tmp_path, etapes_par_epoch=30)
+    assert sans_limite["max_steps"] == -1
+
+
 def test_mlflow_branche_s_il_est_installe(tmp_path, monkeypatch):
     monkeypatch.setattr(train.importlib.util, "find_spec", lambda nom: object())
     args = train.arguments(train.Reglages(), tmp_path, etapes_par_epoch=30)

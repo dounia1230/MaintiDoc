@@ -44,6 +44,8 @@ class Reglages:
     graine: int = 42
     echauffement: float = 0.1
     evaluations_par_epoch: int = 3
+    # Arrêt après N pas (essai de la chaîne) ; None : toutes les epochs.
+    pas_max: int | None = None
 
 
 def dossier_versions() -> Path:
@@ -175,11 +177,13 @@ def geler_plongements(modele) -> tuple[int, int]:
 
 def arguments(reglages: Reglages, sortie: Path, etapes_par_epoch: int) -> dict:
     """Arguments du Trainer : bf16, AdamW 8 bits et points de contrôle pour tenir en 8 Go."""
-    pas_evaluation = max(1, etapes_par_epoch // reglages.evaluations_par_epoch)
+    etapes = min(etapes_par_epoch, reglages.pas_max or etapes_par_epoch)
+    pas_evaluation = max(1, etapes // reglages.evaluations_par_epoch)
     mlflow = importlib.util.find_spec("mlflow") is not None
     return {
         "output_dir": str(sortie / "points"),
         "num_train_epochs": reglages.epochs,
+        "max_steps": reglages.pas_max or -1,
         "learning_rate": reglages.taux,
         "per_device_train_batch_size": reglages.questions_par_pas,
         "gradient_accumulation_steps": reglages.accumulation,
