@@ -269,7 +269,7 @@ maintidoc/
 | `api/main.py` | API FastAPI : `/health`, `/moi`, `/questions`, `/conversations/{id}/approbation`, `/equipements/{id}/historique`, `/equipements/{id}/tickets`, `/documents`, `/photos`, `/index`, `/liaisons/code`, `/liaisons` ; limites d'appels par compte (429) |
 | `api/client.py` | Client HTTP de l'API, avec la clé du compte, utilisé par Streamlit et le bot Telegram |
 | `api/schemas.py` | Schémas de réponse (brouillon, ticket) partagés par l'API et l'export LLaMA-Factory |
-| `security/identite.py` | Compte de l'appelant (clé `Bearer`) et rôle technicien exigé |
+| `security/identite.py` | Compte de l'appelant (clé `Bearer`, ou clé d'un canal lié) ; import et indexation réservés au chef d'équipe et à l'admin |
 | `security/comptes.py` | Comptes de démonstration et commande `maintidoc-comptes` |
 | `security/jetons.py` | Assertions d'identité et jetons d'approbation HMAC, empreinte d'un brouillon |
 | `security/liaisons.py` | Codes de liaison à usage unique (10 minutes) et clés propres à Telegram, rattachées au compte |
@@ -613,24 +613,35 @@ Résultats observés le 26 novembre 2026 : **66 tests courants réussis**, **16 
 
 Pour arrêter Qdrant sans supprimer ses données : `docker compose stop qdrant`.
 
+## Documentation
+
+| Document | Pour qui |
+| --- | --- |
+| [Guide utilisateur](docs/guide_utilisateur.md) | Techniciens et chefs d'équipe : questions, photos, tickets, bot Telegram |
+| [Documentation technique](docs/documentation_technique.md) | Développeurs : composants, flux, sécurité, configuration, extension |
+| [Guide d'installation](docs/guide_installation.md) | Installation locale ou avec Docker Compose, versions figées |
+| [Workflow LangGraph](docs/workflow_langgraph.md) | Graphe de l'étape 3, transitions et approbation |
+| [Livrables L1.1 à L4.7](docs/livrables.md) | Correspondance entre la feuille de route et le dépôt, état de chaque livrable |
+| [Note de cadrage](docs/L1.1_note_de_cadrage.md), [rapport de tests](docs/L1.6_rapport_tests.md) | Brouillons des livrables L1.1 et L1.6, à relire par l'équipe |
+
 ## État du projet
 
 Les étapes ci-dessous reprennent la feuille de route pédagogique. Les tests techniques ne suffisent pas à valider tous les critères de chaque étape.
 
 | Étape | Réalisé | À compléter |
 | --- | --- | --- |
-| 1 — RAG documentaire | Extraction, découpage, métadonnées, BGE-M3, Qdrant, LangChain, API FastAPI et Streamlit | Corpus autorisé de 30 à 50 documents sur deux familles, permissions documentaires, OCR si nécessaire et validation du corpus |
+| 1 — RAG documentaire | Extraction, découpage, métadonnées du manifeste, OCR des pages scannées, BGE-M3, Qdrant, API FastAPI et Streamlit ; corpus de 32 documents sur deux familles (pompes, imprimantes) et documents transverses, droits documentaires par rôle | Relecture du corpus et des fiches fictives par l'équipe ; campagne de tests sur l'index final ([L1.6](docs/L1.6_rapport_tests.md)) |
 | 2 — Multimodalité et fine-tuning | Figures décrites par VLM, tableaux, schémas, photo envoyée depuis Streamlit et décrite par le VLM au moment de la question, recherche par photo et texte-image avec CLIP multilingue, OCR des pages scannées ; outils du jeu d'adaptation (génération bilingue, quasi-doublons, négatifs filtrés, vérification, exports reranker et LLaMA-Factory) ; fusion RRF et reranker activables dans le RAG (`RECHERCHE_RRF`, `RECHERCHE_RERANKER`) ; réponse documentaire avec incertitude et clarification (aucun passage retrouvé, photo ambiguë) | Vérification de 800 à 1 500 exemples, adaptation et comparaison nDCG@5/MRR@10 sur ces exemples vérifiés (la chaîne `maintidoc-reranker` est prête) |
-| 3 — Agentique et MCP | Routage LangGraph, client/serveur MCP documentaire, agent garantie ; serveur MCP de maintenance simulé (historique, tickets ouverts, création), brouillons, interruption pour une approbation liée au contenu et à l'utilisateur, comptes et droits par site et rôle, idempotence, scénario de démonstration | Mémoire d'approbation persistante, modification d'un brouillon, données de maintenance réelles, évaluation de l'analyse du modèle et tests d'injection |
-| 4 — Intégration et déploiement | Client Streamlit, dépendances verrouillées, Compose pour Qdrant et tests applicatifs | Bot Telegram/Discord, identités fédérées (JWT/OAuth), PostgreSQL/MinIO, MLflow, monitoring, conteneurisation complète, tests d'injection/accès/approbation, environ 150 scénarios, mesures et démonstration finale |
+| 3 — Agentique et MCP | Routage LangGraph, client/serveur MCP documentaire, agent garantie ; serveur MCP de maintenance simulé (historique, tickets ouverts, création), brouillons, interruption pour une approbation liée au contenu et à l'utilisateur, comptes et droits par site et rôle, idempotence, scénario de démonstration, tests d'injection | Mémoire d'approbation persistante, modification d'un brouillon, données de maintenance réelles, évaluation de l'analyse du modèle |
+| 4 — Intégration et déploiement | Bot Telegram (liaison de compte par code à usage unique), limites d'appels, image Docker et Compose pour tous les services, guide d'installation, tests d'injection, d'accès et d'approbation, banc de 158 scénarios avec rapport de mesures, guide utilisateur et documentation technique | Essai avec un vrai bot Telegram, campagne complète du banc, identités fédérées (JWT/OAuth), PostgreSQL/MinIO, MLflow, monitoring, démonstration finale |
 
 Le registre de garanties fictif est un complément ; l'historique de maintenance demandé par la feuille de route est fourni par le serveur de maintenance simulé.
 
 ## Limites
 
-Chaque question démarre un nouvel état : l'historique affiché par Streamlit n'est pas une mémoire conversationnelle. L'OCR des PDF scannés et la reconstruction des tableaux sans bordures ne sont pas implémentés.
+Chaque question démarre un nouvel état : l'historique affiché par Streamlit n'est pas une mémoire conversationnelle. La reconstruction des tableaux sans bordures n'est pas implémentée.
 
-Les fichiers importés sont validés et confinés aux répertoires locaux. Les extraits et les images sont traités comme des données non fiables dans les prompts ; la résistance aux injections reste à évaluer. Les droits documentaires dépendent du rôle, pas encore du site ni de l'équipement. `.env`, les documents importés et les données Qdrant restent exclus de Git.
+Les fichiers importés sont validés et confinés aux répertoires locaux. Les extraits et les images sont traités comme des données non fiables dans les prompts ; des tests et 10 scénarios du banc contrôlent l'injection, sans prouver qu'aucune ne peut réussir. Les droits documentaires dépendent du rôle, pas encore du site ni de l'équipement. `.env`, les documents importés et les données Qdrant restent exclus de Git.
 
 Les fils en attente d'approbation sont gardés en mémoire par l'API : un redémarrage les perd, et une approbation reçoit alors « reposez la question ». Un ticket déjà créé reste en base. Un brouillon ne se modifie pas avant l'approbation : l'annuler puis reformuler la demande. Actualiser la page Streamlit (F5) ouvre une nouvelle session : il faut se reconnecter, et le brouillon affiché est perdu ; il expire au bout de 15 minutes sans créer de ticket. Les clés de démonstration n'expirent pas et les données de maintenance sont simulées.
 
