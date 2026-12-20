@@ -81,6 +81,8 @@ def interface(monkeypatch):
         manuels=[],
         listes=[],
         cles=[],
+        photos=[],
+        references=[],
         approbations=[],
         consultations=[],
         reponse_approbation=None,
@@ -94,6 +96,7 @@ def interface(monkeypatch):
     def poser_question(question, photo_reference="", *, cle):
         simule.questions.append(question)
         simule.cles.append(cle)
+        simule.references.append(photo_reference)
         if question == "Brouillon":
             return reponse_maintenance(
                 "approbation_requise",
@@ -121,6 +124,10 @@ def interface(monkeypatch):
     def importer_document(nom, contenu, *, cle):
         simule.imports.append((nom, contenu))
         return "manuel_abc.pdf"
+
+    def importer_photo(nom, contenu, *, cle):
+        simule.photos.append((nom, contenu, cle))
+        return "photo_abc.png"
 
     def indexer(*, cle):
         simule.indexations.append("indexation")
@@ -187,6 +194,7 @@ def interface(monkeypatch):
     monkeypatch.setattr(api_client, "moi", moi)
     monkeypatch.setattr(api_client, "poser_question", poser_question)
     monkeypatch.setattr(api_client, "importer_document", importer_document)
+    monkeypatch.setattr(api_client, "importer_photo", importer_photo)
     monkeypatch.setattr(api_client, "indexer", indexer)
     monkeypatch.setattr(api_client, "documents_indexes", documents_indexes)
     monkeypatch.setattr(api_client, "approuver", approuver)
@@ -217,7 +225,7 @@ def test_question_texte_affiche_une_figure_du_manuel(interface):
     assert not simule.questions  # Ouvrir l'interface n'appelle aucun modèle.
     assert app.sidebar.selectbox[0].label == "PDF indexés"
     assert app.sidebar.selectbox[0].proto.disabled
-    assert list(app.file_uploader[0].proto.type) == [".pdf"]
+    assert list(app.file_uploader(key="manuel_pdf").proto.type) == [".pdf"]
     app.chat_input[0].set_value("Que signifie E02 ?").run()
     assert not app.exception
     assert simule.questions == ["Que signifie E02 ?"]
@@ -266,7 +274,9 @@ def test_import_pdf_indexation_et_erreur_recuperable(interface, monkeypatch):
     app, simule = interface
     connecter(app, "cle-chef")
     contenu = pdf_de_test()
-    app.file_uploader[0].upload("manuel.pdf", contenu, "application/pdf").run()
+    app.file_uploader(key="manuel_pdf").upload(
+        "manuel.pdf", contenu, "application/pdf"
+    ).run()
     assert not simule.imports and not simule.indexations
 
     def echec(*, cle):
@@ -300,7 +310,9 @@ def test_pdf_invalide_empeche_indexation(interface, monkeypatch):
         raise api_client.ErreurAPI("Fichier invalide : PDF protégé ou sans page.")
 
     monkeypatch.setattr(api_client, "importer_document", refuser)
-    app.file_uploader[0].upload("invalide.pdf", b"invalide", "application/pdf").run()
+    app.file_uploader(key="manuel_pdf").upload(
+        "invalide.pdf", b"invalide", "application/pdf"
+    ).run()
     app.button(key="indexer").click().run()
     assert not app.exception
     assert "Fichier invalide" in app.error[0].value
@@ -372,7 +384,7 @@ def test_technicien_ne_voit_pas_l_import(interface):
     app, _ = interface
     connecter(app, "cle-tech")
     assert not app.exception
-    assert not app.file_uploader
+    assert [envoi.key for envoi in app.file_uploader] == ["photo_question"]
     assert "indexer" not in cles_boutons(app)
     assert app.sidebar.selectbox[0].label == "PDF indexés"
     assert "Connecté : tech.casa (technicien, CASA)" in [
@@ -496,3 +508,47 @@ def test_consultation_refusee_affiche_l_erreur(interface):
     assert not app.exception
     assert any("Accès refusé" in erreur.value for erreur in app.error)
     assert not app.table
+
+
+def test_photo_jointe_importee_une_fois_et_envoyee_avec_les_questions(interface):
+    app, simule = interface
+    connecter(app, "cle-tech")
+    envoi = app.file_uploader(key="photo_question")
+    assert list(envoi.proto.type) == [".png", ".jpg", ".jpeg", ".webp"]
+    image = png()
+    envoi.upload("voyant.png", image, "image/png").run()
+    assert not app.exception
+    assert simule.photos == []  # La photo ne part qu'avec une question.
+    app.chat_input[0].set_value("Que signifie ce voyant ?").run()
+    assert not app.exception
+    assert simule.photos == [("voyant.png", image, "cle-tech")]
+    assert simule.references == ["photo_abc.png"]
+    assert "Photo jointe : voyant.png" in [
+        legende.value for legende in app.chat_message[0].caption
+    ]
+    app.chat_input[0].set_value("Et ensuite ?").run()
+    assert len(simule.photos) == 1  # Même photo : la référence est réutilisée.
+    assert simule.references == ["photo_abc.png", "photo_abc.png"]
+
+
+def test_sans_photo_la_question_part_sans_reference(interface):
+    app, simule = interface
+    connecter(app)
+    app.chat_input[0].set_value("Que signifie E02 ?").run()
+    assert not app.exception
+    assert simule.photos == [] and simule.references == [""]
+
+
+def test_photo_refusee_affiche_l_erreur(interface, monkeypatch):
+    app, simule = interface
+    connecter(app)
+
+    def refuser(nom, contenu, *, cle):
+        raise api_client.ErreurAPI("Formats acceptés : PNG, JPEG et WebP.")
+
+    monkeypatch.setattr(api_client, "importer_photo", refuser)
+    app.file_uploader(key="photo_question").upload("voyant.png", png(), "image/png")
+    app.chat_input[0].set_value("Que signifie ce voyant ?").run()
+    assert not app.exception
+    assert "Formats acceptés" in app.code[0].value
+    assert simule.questions == []

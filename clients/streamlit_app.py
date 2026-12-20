@@ -1,5 +1,6 @@
 """Interface Streamlit locale : chaque question passe par l'API MAINTiDOC."""
 
+import hashlib
 from datetime import datetime
 from io import BytesIO
 
@@ -14,6 +15,7 @@ SANS_COMPTE = (
     "Connectez-vous avec votre clé d'accès dans la barre latérale. "
     "Les comptes de démonstration se créent avec : uv run maintidoc-comptes init"
 )
+TYPES_PHOTO = ["png", "jpg", "jpeg", "webp"]
 DECISIONS = {
     "approuver": "Brouillon approuvé.",
     "annuler": "Brouillon annulé.",
@@ -97,6 +99,8 @@ def afficher_message(message):
         else:
             # Les références fichier/page/figure sont conservées telles quelles.
             st.markdown(message["content"])
+        if message.get("photo"):
+            st.caption(f"Photo jointe : {message['photo']}")
         for figure in message.get("figures", []):
             with Image.open(BytesIO(figure["contenu"])) as image:
                 largeur = min(image.width, 680)
@@ -132,7 +136,7 @@ def barre_compte():
     sites = ", ".join(compte["sites"])
     st.caption(f"Connecté : {compte['identifiant']} ({compte['role']}, {sites})")
     if st.button("Se déconnecter", key="deconnexion"):
-        for nom in ("cle", "compte", "fiche_equipement"):
+        for nom in ("cle", "compte", "fiche_equipement", "photo_importee"):
             st.session_state.pop(nom, None)
         st.session_state.messages = []
         st.rerun()
@@ -186,6 +190,38 @@ def afficher_fiche_equipement(fiche: dict):
         )
 
 
+def barre_photo():
+    st.header("Photo")
+    st.file_uploader(
+        "Photo de l'appareil (facultative)",
+        type=TYPES_PHOTO,
+        max_upload_size=50,
+        key="photo_question",
+    )
+    st.caption(
+        "La photo accompagne vos questions tant qu'elle reste ici. Sa description "
+        "est générée automatiquement : vérifiez-la."
+    )
+
+
+def reference_photo(cle: str) -> str:
+    """Importer la photo jointe une seule fois ; une autre photo est réimportée."""
+    fichier = st.session_state.get("photo_question")
+    if fichier is None:
+        return ""
+    contenu = fichier.getvalue()
+    empreinte = hashlib.sha256(contenu).hexdigest()
+    importee = st.session_state.get("photo_importee")
+    if importee and importee["empreinte"] == empreinte:
+        return importee["reference"]
+    reference = api.importer_photo(fichier.name, contenu, cle=cle)
+    st.session_state["photo_importee"] = {
+        "empreinte": empreinte,
+        "reference": reference,
+    }
+    return reference
+
+
 def barre_manuels(cle: str, gestion_corpus: bool):
     st.header("Manuels")
     if gestion_corpus:
@@ -193,6 +229,7 @@ def barre_manuels(cle: str, gestion_corpus: bool):
             "Ajouter un manuel PDF",
             type=["pdf"],
             max_upload_size=50,
+            key="manuel_pdf",
         )
         importer = fichier is not None and st.button(
             "Importer le fichier", key="importer"
@@ -280,6 +317,7 @@ def main():
         compte = st.session_state.get("compte")
         if compte is not None:
             barre_maintenance(st.session_state["cle"])
+            barre_photo()
             barre_manuels(st.session_state["cle"], peut_modifier_corpus(compte["role"]))
 
     st.title("MAINTiDOC — Votre assistant de maintenance")
@@ -302,13 +340,21 @@ def main():
     question = (saisie or "").strip()
     if not question or compte is None:
         return
-    message = {"role": "user", "content": question}
+    photo = st.session_state.get("photo_question")
+    message = {
+        "role": "user",
+        "content": question,
+        "photo": photo.name if photo is not None else None,
+    }
     st.session_state.messages.append(message)
     afficher_message(message)
 
     with st.status("Recherche d'une réponse…", expanded=True) as statut:
         try:
-            resultat = api.poser_question(question, cle=st.session_state["cle"])
+            reference = reference_photo(st.session_state["cle"])
+            resultat = api.poser_question(
+                question, reference, cle=st.session_state["cle"]
+            )
         except api.ErreurAPI as erreur:
             statut.update(label="La demande a échoué", state="error", expanded=False)
             message = {

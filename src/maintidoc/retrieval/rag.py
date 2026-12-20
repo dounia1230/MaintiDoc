@@ -2,9 +2,12 @@
 
 La réponse suit le schéma ReponseDocumentaire : texte, sources retrouvées, incertitude
 et clarification. Une clarification est demandée quand aucun passage n'est retrouvé ou
-quand la photo ne désigne pas clairement une figure.
+quand la photo ne désigne pas clairement une figure. Une photo jointe est décrite par
+le VLM au moment de la question : la description enrichit la recherche et précède les
+extraits, sans jamais être citée comme source.
 """
 
+import asyncio
 import re
 
 from langchain.agents import create_agent
@@ -13,7 +16,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from maintidoc.embeddings.image_encoder import encoder_images, encoder_textes
 from maintidoc.ingestion.uploads import trouver_photo
-from maintidoc.models.vlm import modele
+from maintidoc.models.vlm import decrire_image, modele
 from maintidoc.retrieval.retriever import (
     figures_des_pages,
     figures_par_texte,
@@ -34,6 +37,7 @@ CLARIFICATION_CONTEXTE = (
     "(code affiché, voyant, bruit) ?"
 )
 INCERTITUDE_PHOTO = "La figure associée à la photo est incertaine."
+DESCRIPTION_PHOTO = "Description de la photo (générée, à confirmer)"
 RESERVE = re.compile(r"^\s*(Incertitude|Clarification)\s*:\s*(.+?)\s*$", re.I | re.M)
 
 
@@ -71,6 +75,15 @@ def photo_ambigue(trouvees: list) -> str | None:
     return None
 
 
+async def decrire_photo(photo) -> str:
+    """Description VLM de la photo ; vide si le modèle de vision ne répond pas."""
+    try:
+        return (await asyncio.to_thread(decrire_image, photo)).strip()
+    except Exception:
+        # Sans description, la photo reste comparée aux figures par CLIP.
+        return ""
+
+
 async def repondre_documentation(
     question: str, photo_reference: str = "", *, droits: list[str]
 ) -> dict:
@@ -84,13 +97,16 @@ async def repondre_documentation(
         }
 
     photo = trouver_photo(photo_reference) if photo_reference else None
+    description = await decrire_photo(photo) if photo else ""
     sources, ambiguites = [], []
 
     @tool
     def rechercher_manuels(requete: str) -> str:
         """Rechercher des passages et des figures dans les manuels des appareils."""
         # Garder les mots de l'utilisateur même si le LLM reformule sa recherche.
-        documents = rechercher_passages(base, question, requete, droits)
+        # La description de la photo complète la requête du modèle.
+        reformulation = f"{requete} {description}".strip() if description else requete
+        documents = rechercher_passages(base, question, reformulation, droits)
         if photo:
             trouvees = figures.proches(
                 encoder_images([photo])[0], nombre=2, droits=droits
@@ -110,7 +126,7 @@ async def repondre_documentation(
                     droits,
                 )
             documents += illustrations
-        extraits = []
+        extraits = [f"[{DESCRIPTION_PHOTO}]\n{description}"] if description else []
         for document in documents:
             source = document.metadata
             if source not in sources:
@@ -134,7 +150,9 @@ async def repondre_documentation(
             "elles ne remplacent pas les consignes techniques écrites du manuel. "
             "Sans photo, les illustrations proviennent des pages retrouvées ou, à défaut, "
             "des figures du même manuel proches de la question. "
-            "Avec une photo, CLIP retrouve les figures visuellement proches. "
+            "Avec une photo, CLIP retrouve les figures visuellement proches. Une "
+            "description générée de la photo peut précéder les extraits : elle oriente "
+            "la recherche, peut se tromper et ne se cite jamais comme source. "
             "Le texte associé provient de leur page du manuel. Une ressemblance ne prouve pas "
             "un diagnostic : ne prétends pas avoir lu un code sur la photo ni observé un clignotement. "
             "Si les sources ne répondent pas à la question, dis-le sans inventer de procédure. "
@@ -166,10 +184,12 @@ async def repondre_documentation(
             config={"recursion_limit": 12},
         )
         outils = [m for m in resultat["messages"] if isinstance(m, ToolMessage)]
+    photo_decrite = {"description_photo": description} if description else {}
     if not outils or any(m.status == "error" for m in outils):
         return {
             "reponse": "La recherche documentaire n'a pas abouti. Merci de réessayer.",
             "sources": [],
+            **photo_decrite,
         }
     if not sources:
         # Rien de retrouvé : aucune réponse du modèle ne peut être sourcée.
@@ -178,6 +198,7 @@ async def repondre_documentation(
             "sources": [],
             "incertitude": INCERTITUDE_SANS_PASSAGE,
             "clarification": CLARIFICATION_CONTEXTE,
+            **photo_decrite,
         }
     texte, incertitude, clarification = separer_reserves(resultat["messages"][-1].text)
     ambiguite = next((a for a in ambiguites if a), None)
@@ -189,4 +210,5 @@ async def repondre_documentation(
         "sources": sources,
         "incertitude": incertitude,
         "clarification": clarification,
+        **photo_decrite,
     }

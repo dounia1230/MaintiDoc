@@ -3,6 +3,7 @@
 Chaque appel porte la clé d'accès du compte connecté (Authorization: Bearer)."""
 
 import base64
+import mimetypes
 from urllib.parse import quote
 
 import httpx
@@ -112,6 +113,13 @@ def tickets_ouverts(equipement: str, *, cle: str) -> dict:
 def importer_document(nom: str, contenu: bytes, *, cle: str) -> str:
     fichier = {"fichier": (nom, contenu, "application/pdf")}
     return _appeler("POST", "/documents", 30, cle, files=fichier)["nom"]
+
+
+def importer_photo(nom: str, contenu: bytes, *, cle: str) -> str:
+    """Déposer une photo de l'appareil ; la référence rendue accompagne la question."""
+    type_mime = mimetypes.guess_type(nom)[0] or "application/octet-stream"
+    fichier = {"fichier": (nom, contenu, type_mime)}
+    return _appeler("POST", "/photos", 30, cle, files=fichier)["reference"]
 
 
 def indexer(*, cle: str) -> str:

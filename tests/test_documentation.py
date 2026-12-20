@@ -107,12 +107,20 @@ def bases(monkeypatch, tmp_path):
         return [[1.0, 0.0, 0.0] for _ in questions]
 
     monkeypatch.setattr(rag, "encoder_textes", encoder_textes)
+    photos_decrites = []
+
+    def decrire_photo(chemin):
+        photos_decrites.append(chemin.name)
+        return "Pompe bleue, garniture visible."
+
+    monkeypatch.setattr(rag, "decrire_image", decrire_photo)
     for module in [pipeline, rag]:
         monkeypatch.setattr(module, "base_documentaire", lambda: textes)
         monkeypatch.setattr(module, "base_figures", lambda: images)
         monkeypatch.setattr(module, "etat_index", lambda: etat or None)
         monkeypatch.setattr(module, "encoder_images", encoder)
     images.textes_clip = textes_clip
+    images.photos_decrites = photos_decrites
     return textes, images, etat, pixels
 
 
@@ -917,4 +925,151 @@ def test_mcp_transmet_incertitude_et_clarification(monkeypatch):
     assert texte == (
         "Remplacez la garniture.\n\nIncertitude : Couple non indiqué.\n\n"
         "Clarification : Quel modèle ?\n\nSources consultées :\n- ksb.pdf, page 4"
+    )
+
+
+def photo_de_test(tmp_path, nom="photo.png"):
+    (tmp_path / "images").mkdir(exist_ok=True)
+    Image.new("RGB", (8, 8), "blue").save(tmp_path / "images" / nom)
+
+
+def agent_qui_note(contenus, texte="Réponse.", requete="pièce"):
+    def creer(model, tools, system_prompt):
+        contenus.append(system_prompt)
+
+        class Agent:
+            async def ainvoke(self, etat, **kwargs):
+                contenu = await tools[0].ainvoke({"requete": requete})
+                contenus.append(contenu)
+                return {
+                    "messages": [
+                        ToolMessage(content=contenu, tool_call_id="t"),
+                        AIMessage(content=texte),
+                    ]
+                }
+
+        return Agent()
+
+    return creer
+
+
+def test_photo_decrite_par_le_vlm_et_combinee_a_la_recherche(
+    bases, monkeypatch, tmp_path
+):
+    textes, images, etat, _ = bases
+    etat["version"] = "ancienne"
+    textes.ajouter([noeud("Roulement à billes côté accouplement.", page=9)])
+    photo_de_test(tmp_path)
+    monkeypatch.setattr(
+        rag, "decrire_image", lambda chemin: "Roulement à billes, cage abîmée."
+    )
+    reformulations, contenus = [], []
+    rechercher = rag.rechercher_passages
+
+    def espion(base, question, reformulation="", droits=None):
+        reformulations.append(reformulation)
+        return rechercher(base, question, reformulation, droits)
+
+    monkeypatch.setattr(rag, "rechercher_passages", espion)
+    monkeypatch.setattr(rag, "modele", lambda: None)
+    monkeypatch.setattr(rag, "create_agent", agent_qui_note(contenus))
+    resultat = asyncio.run(
+        rag.repondre_documentation(
+            "Quelle pièce est usée ?", "photo", droits=TECHNICIEN
+        )
+    )
+    # La description générée enrichit la requête sans remplacer les mots du technicien.
+    assert reformulations == ["pièce Roulement à billes, cage abîmée."]
+    prompt, contenu = contenus
+    assert "description générée de la photo" in prompt
+    assert contenu.startswith(
+        f"[{rag.DESCRIPTION_PHOTO}]\nRoulement à billes, cage abîmée."
+    )
+    assert resultat["description_photo"] == "Roulement à billes, cage abîmée."
+    # La description n'est pas une source citée.
+    assert all(source["source"] == "manuel.pdf" for source in resultat["sources"])
+
+
+def test_photo_decrite_une_seule_fois_par_question(bases, monkeypatch, tmp_path):
+    textes, images, etat, _ = bases
+    etat["version"] = "ancienne"
+    textes.ajouter([noeud("Garniture mécanique.", page=4)])
+    photo_de_test(tmp_path)
+    contenus = []
+
+    def creer(model, tools, system_prompt):
+        class Agent:
+            async def ainvoke(self, etat, **kwargs):
+                for requete in ("garniture", "joint"):
+                    contenus.append(await tools[0].ainvoke({"requete": requete}))
+                return {
+                    "messages": [
+                        ToolMessage(content=contenus[-1], tool_call_id="t"),
+                        AIMessage(content="Réponse."),
+                    ]
+                }
+
+        return Agent()
+
+    monkeypatch.setattr(rag, "modele", lambda: None)
+    monkeypatch.setattr(rag, "create_agent", creer)
+    asyncio.run(rag.repondre_documentation("Garniture ?", "photo", droits=TECHNICIEN))
+    assert images.photos_decrites == ["photo.png"]
+    assert all(c.startswith(f"[{rag.DESCRIPTION_PHOTO}]") for c in contenus)
+
+
+def test_vlm_indisponible_la_photo_reste_comparee_aux_figures(
+    bases, monkeypatch, tmp_path
+):
+    textes, images, etat, pixels = bases
+    etat["version"] = "ancienne"
+    textes.ajouter([noeud("Garniture mécanique.", page=4)])
+    photo_de_test(tmp_path)
+
+    def injoignable(chemin):
+        raise ConnectionError("Ollama injoignable")
+
+    monkeypatch.setattr(rag, "decrire_image", injoignable)
+    contenus = []
+    monkeypatch.setattr(rag, "modele", lambda: None)
+    monkeypatch.setattr(rag, "create_agent", agent_qui_note(contenus))
+    resultat = asyncio.run(
+        rag.repondre_documentation("Garniture ?", "photo", droits=TECHNICIEN)
+    )
+    assert resultat["reponse"] == "Réponse."
+    assert "description_photo" not in resultat
+    assert rag.DESCRIPTION_PHOTO not in contenus[-1]
+    assert pixels  # CLIP a bien encodé la photo.
+
+
+def test_sans_photo_aucune_description(bases, monkeypatch):
+    textes, images, etat, _ = bases
+    etat["version"] = "ancienne"
+    textes.ajouter([noeud("Garniture mécanique.", page=4)])
+    contenus = []
+    monkeypatch.setattr(rag, "modele", lambda: None)
+    monkeypatch.setattr(rag, "create_agent", agent_qui_note(contenus))
+    resultat = asyncio.run(rag.repondre_documentation("Garniture ?", droits=TECHNICIEN))
+    assert images.photos_decrites == []
+    assert "description_photo" not in resultat
+
+
+def test_mcp_affiche_la_description_de_la_photo_avant_les_sources(monkeypatch):
+    async def resultat_rag(question, photo_reference, droits):
+        return {
+            "reponse": "Remplacez le roulement.",
+            "sources": [
+                {"source": "ksb.pdf", "page": 9, "type": "texte", "image": None}
+            ],
+            "description_photo": "Roulement à billes, cage abîmée.",
+            "incertitude": "Usure à confirmer sur place.",
+        }
+
+    monkeypatch.setattr(tools, "repondre_documentation", resultat_rag)
+    texte = asyncio.run(tools.rag_multimodal("Pièce ?", "photo", droits=TECHNICIEN))
+    assert texte == (
+        "Remplacez le roulement.\n\n"
+        f"{rag.DESCRIPTION_PHOTO} : Roulement à billes, cage abîmée.\n\n"
+        "Incertitude : Usure à confirmer sur place.\n\n"
+        "Sources consultées :\n- ksb.pdf, page 9"
     )

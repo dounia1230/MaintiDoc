@@ -3,7 +3,7 @@
 import asyncio
 
 from maintidoc.ingestion.pipeline import main as reconstruire_index
-from maintidoc.retrieval.rag import repondre_documentation
+from maintidoc.retrieval.rag import DESCRIPTION_PHOTO, repondre_documentation
 
 verrou_index = asyncio.Lock()
 tache_indexation = None
@@ -43,6 +43,7 @@ async def rag_multimodal(
         )
     texte = resultat["reponse"]
     for etiquette, cle in (
+        (DESCRIPTION_PHOTO, "description_photo"),
         ("Incertitude", "incertitude"),
         ("Clarification", "clarification"),
     ):

@@ -259,6 +259,10 @@ def test_client_api_de_bout_en_bout(api, monkeypatch):
     assert reponse["figures"][0]["contenu"].startswith(b"\x89PNG")
     nom = api_client.importer_document("manuel.pdf", pdf_valide(), cle="cle-test")
     assert (config.dossier("documents") / nom).is_file()
+    reference = api_client.importer_photo("voyant.png", png_valide(), cle="cle-test")
+    assert (config.dossier("images") / reference).read_bytes() == png_valide()
+    with pytest.raises(api_client.ErreurAPI, match="PNG, JPEG et WebP"):
+        api_client.importer_photo("voyant.gif", png_valide(), cle="cle-test")
     with pytest.raises(api_client.ErreurAPI, match="absente de data/images"):
         api_client.poser_question("E02 ?", "absente", cle="cle-test")
     with pytest.raises(api_client.ErreurAPI, match="at least 1 character"):
