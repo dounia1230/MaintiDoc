@@ -215,12 +215,12 @@ def parties_par_page(
     }
 
 
-def priorite(element: Document) -> int:
+def priorite(element: Document, pages: bool = True) -> int:
     """Pages prioritaires du guide (2 points), thème prioritaire (1 point)."""
     meta = element.metadata
     source = meta["source"].lower()
     score = 0
-    for motif, plages in PAGES_PRIORITAIRES.items():
+    for motif, plages in PAGES_PRIORITAIRES.items() if pages else ():
         if fnmatch(source, motif) and any(a <= meta["page"] <= b for a, b in plages):
             score += 2
     if THEMES_PRIORITAIRES.search(element.page_content):
@@ -230,6 +230,14 @@ def priorite(element: Document) -> int:
 
 def plafonne(element: Document) -> bool:
     return bool(THEMES_PLAFONNES.search(element.page_content))
+
+
+def releve_de_la_maintenance(element: Document) -> bool:
+    """Un thème d'entretien, et aucun thème Wi-Fi, réseau, pilotes ou numérisation."""
+    texte = element.page_content
+    return bool(THEMES_MAINTENANCE.search(texte)) and not THEMES_HORS_PERIMETRE.search(
+        texte
+    )
 
 
 def _exclu(element: Document) -> bool:
@@ -253,7 +261,9 @@ def selectionner(
     deja: set[str],
     groupes: dict[str, str] | None = None,
     graine: int = 0,
+    maintenance: bool = False,
 ) -> list[Document]:
+    """maintenance : seulement les éléments qui relèvent de l'entretien."""
     groupes = groupes or {}
     motifs = [motif.lower() for motif in motifs]
 
@@ -268,6 +278,7 @@ def selectionner(
         if any(fnmatch(e.metadata["source"].lower(), motif) for motif in motifs)
         and cle_element(e) not in deja
         and not _exclu(e)
+        and (not maintenance or releve_de_la_maintenance(e))
     ]
     generateur = random.Random(graine)
     par_type = {}
@@ -277,7 +288,9 @@ def selectionner(
         )
         generateur.shuffle(du_type)
         # Tri stable : l'ordre aléatoire départage les éléments de même priorité.
-        du_type.sort(key=lambda e: -priorite(e))
+        # Avec maintenance, le filtre d'entretien remplace le bonus de pages du guide
+        # ET-2850 : sinon ce guide évincerait les autres.
+        du_type.sort(key=lambda e: -priorite(e, pages=not maintenance))
         par_type[type_] = du_type
 
     quotas = {"texte": round(nombre * 0.6), "figure": round(nombre * 0.3)}
@@ -409,6 +422,7 @@ def generer_lot(
     nombre: int,
     version: str,
     suivi: Callable[[str], None] = print,
+    maintenance: bool = False,
 ) -> dict[str, int]:
     """Ajoute des exemples au fichier, élément par élément, pour pouvoir reprendre."""
     groupes = groupes_quasi_doublons(elements, vecteurs)
@@ -432,7 +446,12 @@ def generer_lot(
         and any(fnmatch(e["citation"]["fichier"].lower(), m) for m in motifs_min)
     }
     choisis = selectionner(
-        elements, motifs, max(0, nombre - len(existants)), deja, groupes
+        elements,
+        motifs,
+        max(0, nombre - len(existants)),
+        deja,
+        groupes,
+        maintenance=maintenance,
     )
     bilan = {"elements": len(choisis), "exemples": 0, "ignores": 0}
     for numero, element in enumerate(choisis, start=1):

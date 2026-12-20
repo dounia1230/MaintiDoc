@@ -353,3 +353,53 @@ def test_themes_maintenance_et_hors_perimetre():
     for texte in ("Paramètres réseau", "Câble Ethernet", "Wi-Fi Direct", "Scanner"):
         assert dataset.THEMES_HORS_PERIMETRE.search(texte), texte
     assert not dataset.THEMES_HORS_PERIMETRE.search("Remplissez le réservoir noir.")
+
+
+def test_selection_maintenance_seulement_et_sans_wifi():
+    entretien = [
+        element(f"Nettoyage de la tête d'impression, étape {i} " * 8, page=i)
+        for i in range(1, 6)
+    ]
+    # Entretien et Wi-Fi à la fois : écarté, comme tout le hors-périmètre.
+    melanges = [
+        element(f"Wi-Fi puis nettoyage des buses, étape {i} " * 8, page=i)
+        for i in range(10, 15)
+    ]
+    autres = [
+        element(f"Présentation du panneau {i} " * 8, page=i) for i in range(20, 30)
+    ]
+    tous = entretien + melanges + autres
+    choisis = dataset.selectionner(tous, ["epson*"], 10, set(), maintenance=True)
+    assert sorted(e.metadata["page"] for e in choisis) == [1, 2, 3, 4, 5]
+    assert len(dataset.selectionner(tous, ["epson*"], 10, set())) == 10
+
+
+def test_selection_maintenance_sans_bonus_de_pages_du_guide_et2850():
+    """Le filtre d'entretien suffit : le bonus de pages ne doit pas évincer les autres guides."""
+    guide = [
+        element(
+            f"Nettoyage de la tête d'impression, cas {i} " * 8,
+            page=160 + i,
+            source="epson_et2850_guide_fr_x.pdf",
+        )
+        for i in range(10)
+    ]
+    autres = [
+        element(
+            f"Nettoyage de la tête d'impression, variante {i} " * 8,
+            page=160 + i,
+            source="epson-et4850-guide-utilisateur.pdf",
+        )
+        for i in range(10)
+    ]
+    tous = guide + autres
+
+    def sources(**options):
+        choisis = dataset.selectionner(tous, ["epson*"], 10, set(), **options)
+        return {e.metadata["source"] for e in choisis}
+
+    assert sources() == {"epson_et2850_guide_fr_x.pdf"}
+    assert sources(maintenance=True) == {
+        "epson_et2850_guide_fr_x.pdf",
+        "epson-et4850-guide-utilisateur.pdf",
+    }

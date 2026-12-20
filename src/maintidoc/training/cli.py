@@ -56,6 +56,11 @@ def _analyseur() -> argparse.ArgumentParser:
         default=200,
         help="nombre d'éléments visé pour cette famille et ces sources",
     )
+    generer.add_argument(
+        "--maintenance",
+        action="store_true",
+        help="seulement les passages d'entretien, sans Wi-Fi, réseau, pilotes ni numérisation",
+    )
     commandes.add_parser("negatifs", help="calcule les négatifs manquants")
     verifier = commandes.add_parser("verifier", help="vérification humaine")
     verifier.add_argument("--par", required=True, help="nom de la personne qui valide")
@@ -141,6 +146,7 @@ def _executer(arguments) -> None:
             arguments.source,
             arguments.elements,
             etat["version"],
+            maintenance=arguments.maintenance,
         )
         completes = _completer(elements, groupes)
         print(

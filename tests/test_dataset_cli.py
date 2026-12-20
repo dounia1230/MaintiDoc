@@ -237,3 +237,23 @@ def test_cli_rejeter_hors_perimetre(commande, capsys):
     statuts = [e["statut"] for e in dataset.lire_exemples(dataset.chemin_exemples())]
     assert statuts.count("rejete") == 9
     assert not cli.chemin_verrou().exists()
+
+
+def test_cli_generer_maintenance_seulement(commande):
+    simuler_modele(commande, [BONNES, BONNES])
+    cli.main(
+        [
+            "generer",
+            "--famille",
+            "imprimante",
+            "--source",
+            "epson*",
+            "--elements",
+            "2",
+            "--maintenance",
+        ]
+    )
+    exemples = dataset.lire_exemples(dataset.chemin_exemples())
+    # Seul le passage sur le réservoir relève de l'entretien.
+    assert len(exemples) == 3
+    assert {e["citation"]["page"] for e in exemples} == {3}
