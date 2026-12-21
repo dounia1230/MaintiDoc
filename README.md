@@ -131,8 +131,8 @@ flowchart TD
     classDef partiel fill:#EFF6FF,stroke:#2563EB,stroke-width:1.5px,color:#1E3A5F,rx:10,ry:10
     classDef prevu fill:#FFFBF5,stroke:#B7791F,stroke-width:1.2px,stroke-dasharray:6 4,color:#713F12,rx:10,ry:10
     class Sources,Embeddings,Qdrant present
-    class Web,Extraction,Decoupage,Superviseur,Sortie,RechercheTexte,RechercheVisuelle,VLM,ClientMCP,ServeurMCP,Docker,API partiel
-    class Telegram,Discord,Auth,Sessions,Traces,Conversation,Verification,Approbation,Fusion,PostgreSQL,MinIO,Modeles,MLflow,Monitoring prevu
+    class Web,Telegram,Discord,Extraction,Decoupage,Superviseur,Sortie,RechercheTexte,RechercheVisuelle,VLM,ClientMCP,ServeurMCP,Docker,API partiel
+    class Auth,Sessions,Traces,Conversation,Verification,Approbation,Fusion,PostgreSQL,MinIO,Modeles,MLflow,Monitoring prevu
 
     style Utilisateurs fill:#0F2747,stroke:#0F2747,stroke-width:2px,color:#FFFFFF,rx:14,ry:14
     style Superviseur fill:#DBEAFE,stroke:#1D4ED8,stroke-width:2.5px,color:#172554,rx:12,ry:12
@@ -154,7 +154,7 @@ flowchart TD
 
 | Couche du schéma | Présent dans le dépôt | Évolution prévue |
 | --- | --- | --- |
-| Clients | Streamlit avec connexion par clé, questions avec photo facultative envoyée à l'API, import de manuels (chefs d'équipe et administrateurs) et carte de brouillon de ticket à approuver ; client terminal avec recherche par photo | Bot Telegram ou Discord |
+| Clients | Streamlit avec connexion par clé, questions avec photo facultative envoyée à l'API, import de manuels (chefs d'équipe et administrateurs) et carte de brouillon de ticket à approuver ; client terminal avec recherche par photo ; bots Discord et Telegram reliés à l'API (même logique, liaison de compte par code) | Essai du bot Telegram avec un vrai jeton |
 | API et sécurité | API FastAPI : questions, approbation des brouillons, imports de manuels et de photos, indexation et état des services ; validation des fichiers ; comptes locaux en SQLite à clé hachée, rôles technicien, chef d'équipe et administrateur, sites ; jetons HMAC d'identité et d'approbation ; recherche filtrée selon les droits documentaires du rôle | Authentification JWT/OAuth, comptes de messagerie associés |
 | Ingestion | PyMuPDF/LlamaIndex, texte, tableaux, figures, pages et versions ; métadonnées `famille`, `equipment_id`, `version_document` et `droits_acces` lues dans `data/documents/manifest.csv` ; OCR local (Tesseract fra+eng) des pages scannées | Mise en page fine des scans (colonnes, tableaux scannés) |
 | Orchestration | Routage LangGraph vers les agents documentaire, garantie et maintenance ; interruption et reprise pour l'approbation humaine | Gestion de conversation, planification et clarifications |
@@ -233,9 +233,9 @@ maintidoc/
 │   ├── mcp/              server, tools, client, maintenance_serveur, maintenance_outils
 │   ├── api/              main (FastAPI), client (HTTP), schemas
 │   ├── security/         identite, comptes, jetons, liaisons, limites
-│   ├── bot/              telegram (bot aiogram relié à l'API)
+│   ├── bot/              service (logique commune), discord_bot (discord.py), telegram (aiogram)
 │   └── database/         maintenance (SQLite du parc simulé)
-├── clients/              streamlit_app, cli, telegram_bot
+├── clients/              streamlit_app, cli, discord_bot, telegram_bot
 ├── tests/
 ├── notebooks/
 └── docker-compose.yml
@@ -267,16 +267,18 @@ maintidoc/
 | `mcp/client.py` | Clients MCP documentaire et de maintenance, indexation à distance et messages d'erreur |
 | `database/maintenance.py` | Base SQLite du parc simulé, initialisée depuis `data/maintenance/parc_demo.json` |
 | `api/main.py` | API FastAPI : `/health`, `/moi`, `/questions`, `/conversations/{id}/approbation`, `/equipements/{id}/historique`, `/equipements/{id}/tickets`, `/documents`, `/photos`, `/index`, `/liaisons/code`, `/liaisons` ; limites d'appels par compte (429) |
-| `api/client.py` | Client HTTP de l'API, avec la clé du compte, utilisé par Streamlit et le bot Telegram |
+| `api/client.py` | Client HTTP de l'API, avec la clé du compte, utilisé par Streamlit et les bots |
 | `api/schemas.py` | Schémas de réponse (brouillon, ticket) partagés par l'API et l'export LLaMA-Factory |
 | `security/identite.py` | Compte de l'appelant (clé `Bearer`, ou clé d'un canal lié) ; import et indexation réservés au chef d'équipe et à l'admin |
 | `security/comptes.py` | Comptes de démonstration et commande `maintidoc-comptes` |
 | `security/jetons.py` | Assertions d'identité et jetons d'approbation HMAC, empreinte d'un brouillon |
-| `security/liaisons.py` | Codes de liaison à usage unique (10 minutes) et clés propres à Telegram, rattachées au compte |
+| `security/liaisons.py` | Codes de liaison à usage unique (10 minutes) et clés propres à chaque canal (Discord, Telegram), rattachées au compte |
 | `security/limites.py` | Limites d'appels par utilisateur sur une fenêtre glissante (API et bot) |
-| `bot/telegram.py` | Bot Telegram aiogram : commandes, liaison du compte, photo, brouillon et approbation |
+| `bot/service.py` | Logique commune des bots : liaison du compte, questions, photo, historique, tickets, brouillon et approbation ; chaque méthode renvoie le texte à envoyer |
+| `bot/discord_bot.py` | Bot Discord (discord.py) : commandes slash éphémères en serveur, photo et questions en message privé, réponses découpées à 2 000 caractères |
+| `bot/telegram.py` | Bot Telegram (aiogram) : commandes et photo avec légende |
 | `agents/` | État, nœuds, graphe LangGraph, branche maintenance et registre de garanties fictif |
-| `clients/streamlit_app.py`, `clients/cli.py`, `clients/telegram_bot.py` | Interface Streamlit, client terminal et lanceur du bot |
+| `clients/streamlit_app.py`, `clients/cli.py`, `clients/discord_bot.py`, `clients/telegram_bot.py` | Interface Streamlit, client terminal et lanceurs des bots |
 | `tests/` | Tests applicatifs, stockage Qdrant et intégration avec modèles réels |
 
 ## Installation du prototype actuel
@@ -506,6 +508,18 @@ uv run python -m maintidoc.agents.garantie PX200-0042
 
 `--photo` désigne un fichier dans `data/images/`, avec ou sans extension. `--compte` choisit le compte de démonstration (par défaut `tech.casa`) : ses droits décident des documents consultés. Le client terminal lit `MAINTIDOC_SECRET` dans `.env` pour signer l'identité. L'ingestion et les questions documentaires nécessitent Qdrant et Ollama. Ne pas exécuter plusieurs ingestions ou plusieurs serveurs MCP simultanément sur le même préfixe Qdrant.
 
+### Bot Discord
+
+```powershell
+uv run maintidoc-discord   # exige DISCORD_BOT_TOKEN dans .env, l'API et les deux serveurs MCP démarrés
+```
+
+1. Créez une application sur le [Developer Portal](https://discord.com/developers/applications), copiez le jeton de l'onglet **Bot** dans `.env` (`DISCORD_BOT_TOKEN`), jamais dans le dépôt, puis invitez le bot avec les portées `bot` et `applications.commands` (détail dans le [guide d'installation](docs/guide_installation.md#bot-discord)).
+2. Dans Streamlit, connectez-vous puis cliquez sur « Lier une messagerie (Discord ou Telegram) » ; envoyez au bot `/start CODE`. Le bot garde la clé du canal `discord` dans `data/securite/discord.sqlite` (ignoré par git).
+3. En message privé, envoyez une photo avec la question en légende (ou la photo, puis la question), ou un texte simple pour une question documentaire. Dans un serveur, utilisez les commandes slash : `/ask`, `/analyze` (option photo), `/history`, `/tickets`, `/create_ticket`, `/approve`, `/cancel`, `/help` ; les réponses n'y sont visibles que par leur auteur.
+
+`DISCORD_GUILD_ID` (facultatif) publie les commandes tout de suite sur ce serveur seulement ; en message privé, les commandes tapées (`/approve`, `/history IMP-CASA-01`) fonctionnent toujours. Aucune intention privilégiée n'est demandée.
+
 ### Bot Telegram
 
 ```powershell
@@ -513,7 +527,7 @@ uv run maintidoc-bot   # exige TELEGRAM_BOT_TOKEN dans .env, l'API démarrée
 ```
 
 1. Créez un bot avec @BotFather et copiez son jeton dans `.env` (`TELEGRAM_BOT_TOKEN`), jamais dans le dépôt.
-2. Dans Streamlit, connectez-vous puis cliquez sur « Lier mon compte Telegram » : un code à usage unique, valable 10 minutes, s'affiche.
+2. Dans Streamlit, connectez-vous puis cliquez sur « Lier une messagerie (Discord ou Telegram) » : un code à usage unique, valable 10 minutes, s'affiche.
 3. Envoyez au bot `/start CODE`. L'API consomme le code et émet une clé propre à Telegram, rattachée au compte ; le bot la garde dans `data/securite/telegram.sqlite` (ignoré par git). Réinitialiser les comptes (`maintidoc-comptes init --remplacer`) annule les liaisons.
 
 Commandes : `/ask question`, une photo avec la légende `/analyze question` (ou la photo, puis `/analyze question`), `/history IMP-CASA-01`, `/tickets P-101`, `/create_ticket IMP-CASA-01 description`, puis `/approve` ou `/cancel` sur le brouillon affiché. Le bot n'a aucun droit propre : l'API vérifie le rôle, les sites, les droits documentaires et l'approbation de chaque demande. Messages limités à `LIMITE_BOT_MINUTE` par utilisateur et par minute ; l'API limite aussi chaque compte (`LIMITE_QUESTIONS_MINUTE`, `LIMITE_REQUETES_MINUTE`) et répond 429 au-delà.
@@ -622,7 +636,7 @@ Pour arrêter Qdrant sans supprimer ses données : `docker compose stop qdrant`.
 
 | Document | Pour qui |
 | --- | --- |
-| [Guide utilisateur](docs/guide_utilisateur.md) | Techniciens et chefs d'équipe : questions, photos, tickets, bot Telegram |
+| [Guide utilisateur](docs/guide_utilisateur.md) | Techniciens et chefs d'équipe : questions, photos, tickets, bots Discord et Telegram |
 | [Documentation technique](docs/documentation_technique.md) | Développeurs : composants, flux, sécurité, configuration, extension |
 | [Guide d'installation](docs/guide_installation.md) | Installation locale ou avec Docker Compose, versions figées |
 | [Workflow LangGraph](docs/workflow_langgraph.md) | Graphe de l'étape 3, transitions et approbation |
@@ -638,7 +652,7 @@ Les étapes ci-dessous reprennent la feuille de route pédagogique. Les tests te
 | 1 — RAG documentaire | Extraction, découpage, métadonnées du manifeste, OCR des pages scannées, BGE-M3, Qdrant, API FastAPI et Streamlit ; corpus de 32 documents sur deux familles (pompes, imprimantes) et documents transverses, droits documentaires par rôle | Relecture du corpus et des fiches fictives par l'équipe ; campagne de tests sur l'index final ([L1.6](docs/L1.6_rapport_tests.md)) |
 | 2 — Multimodalité et fine-tuning | Figures décrites par VLM, tableaux, schémas, photo envoyée depuis Streamlit et décrite par le VLM au moment de la question, recherche par photo et texte-image avec CLIP multilingue, OCR des pages scannées ; outils du jeu d'adaptation (génération bilingue, quasi-doublons, négatifs filtrés, vérification, exports reranker et LLaMA-Factory) ; fusion RRF et reranker activables dans le RAG (`RECHERCHE_RRF`, `RECHERCHE_RERANKER`) ; réponse documentaire avec incertitude et clarification (aucun passage retrouvé, photo ambiguë) | Vérification de 800 à 1 500 exemples, adaptation et comparaison nDCG@5/MRR@10 sur ces exemples vérifiés (la chaîne `maintidoc-reranker` est prête) |
 | 3 — Agentique et MCP | Routage LangGraph, client/serveur MCP documentaire, agent garantie ; serveur MCP de maintenance simulé (historique, tickets ouverts, création), brouillons, interruption pour une approbation liée au contenu et à l'utilisateur, comptes et droits par site et rôle, idempotence, scénario de démonstration, tests d'injection | Mémoire d'approbation persistante, modification d'un brouillon, données de maintenance réelles, évaluation de l'analyse du modèle |
-| 4 — Intégration et déploiement | Bot Telegram (liaison de compte par code à usage unique), limites d'appels, image Docker et Compose pour tous les services, guide d'installation, tests d'injection, d'accès et d'approbation, banc de 158 scénarios avec rapport de mesures, guide utilisateur et documentation technique | Essai avec un vrai bot Telegram, campagne complète du banc, identités fédérées (JWT/OAuth), PostgreSQL/MinIO, MLflow, monitoring, démonstration finale |
+| 4 — Intégration et déploiement | Bots Discord et Telegram sur une logique commune (liaison de compte par code à usage unique), limites d'appels, image Docker et Compose pour tous les services, guide d'installation, tests d'injection, d'accès et d'approbation, banc de 158 scénarios avec rapport de mesures, guide utilisateur et documentation technique | Essai réel du bot Discord puis du bot Telegram, campagne complète du banc, identités fédérées (JWT/OAuth), PostgreSQL/MinIO, MLflow, monitoring, démonstration finale |
 
 Le registre de garanties fictif est un complément ; l'historique de maintenance demandé par la feuille de route est fourni par le serveur de maintenance simulé.
 

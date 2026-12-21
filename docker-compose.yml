@@ -1,6 +1,7 @@
 # MAINTiDOC en conteneurs (livrable L4.3). Démarrage : docker compose up -d --build
 # Ollama tourne par défaut sur l'hôte ; --profile ollama le lance en conteneur.
-# Le bot exige TELEGRAM_BOT_TOKEN dans .env : --profile bot.
+# Les bots exigent leur jeton dans .env (DISCORD_BOT_TOKEN, TELEGRAM_BOT_TOKEN) :
+# --profile bot, ou seulement l'un d'eux : docker compose --profile bot up -d discord.
 # Seuls l'API et Streamlit sont publiés, sur 127.0.0.1 ; les secrets restent dans .env.
 
 x-maintidoc: &maintidoc
@@ -79,6 +80,12 @@ services:
     <<: *maintidoc
     profiles: ["bot"]
     command: ["maintidoc-bot"]
+    depends_on: [api]
+
+  discord:
+    <<: *maintidoc
+    profiles: ["bot"]
+    command: ["maintidoc-discord"]
     depends_on: [api]
 
 volumes:

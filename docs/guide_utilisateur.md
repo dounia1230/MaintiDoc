@@ -49,20 +49,26 @@ Décrivez le problème dans le chat **en citant l'identifiant** : « IMP-CASA-02
 
 Le brouillon expire au bout de 15 minutes. Aucun ticket n'est créé sans votre clic, et un double clic ne crée pas deux tickets. Si un ticket semblable est déjà ouvert, MAINTiDOC le signale.
 
-## 6. Utiliser Telegram
+## 6. Utiliser Discord ou Telegram
 
-### Lier votre compte (une fois)
+### Lier votre compte (une fois par messagerie)
 
-1. Dans Streamlit, une fois connecté, cliquez sur **Lier mon compte Telegram**.
+1. Dans Streamlit, une fois connecté, cliquez sur **Lier une messagerie (Discord ou Telegram)**.
 2. Envoyez au bot MAINTiDOC le message affiché, de la forme `/start ABCD2345`. Le code ne sert qu'une fois et expire au bout de 10 minutes.
 3. Le bot confirme votre identifiant et votre rôle.
+
+### Sur Discord
+
+- **En message privé avec le bot** : prenez ou choisissez une photo de l'appareil et envoyez-la, avec votre question en légende. Sans légende, le bot vous demande la question : votre message suivant porte sur cette photo. Un texte simple est une question sur la documentation. Les commandes ci-dessous fonctionnent aussi.
+- **Dans un serveur** : utilisez les commandes slash (`/ask`, `/analyze` avec l'option photo, etc.). Les réponses ne sont visibles que par vous.
+- Les longues réponses arrivent en plusieurs messages.
 
 ### Commandes
 
 | Commande | Usage |
 | --- | --- |
 | `/ask question` | Question sur la documentation |
-| Photo avec la légende `/analyze question` | Analyse d'une photo de l'appareil |
+| Photo avec la légende `/analyze question` (Telegram), `/analyze` avec l'option photo ou photo en message privé (Discord) | Analyse d'une photo de l'appareil |
 | `/analyze question` | Nouvelle question sur la dernière photo envoyée |
 | `/history IMP-CASA-01` | Historique d'un équipement |
 | `/tickets P-101` | Tickets ouverts |

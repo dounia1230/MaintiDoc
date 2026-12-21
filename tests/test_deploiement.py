@@ -7,7 +7,7 @@ import yaml
 
 from maintidoc import config
 
-SERVICES_APPLICATIFS = {"api", "mcp", "maintenance", "streamlit", "bot"}
+SERVICES_APPLICATIFS = {"api", "mcp", "maintenance", "streamlit", "bot", "discord"}
 
 
 @pytest.fixture(scope="module")
@@ -57,8 +57,9 @@ def test_adresses_internes_et_secrets_hors_du_fichier(compose):
         assert environnement["MCP_ECOUTE"] == "0.0.0.0"
         assert "MAINTIDOC_SECRET" not in environnement
         assert "TELEGRAM_BOT_TOKEN" not in environnement
+        assert "DISCORD_BOT_TOKEN" not in environnement
         assert service["env_file"] == [{"path": ".env", "required": False}]
-    for nom in ("api", "mcp", "maintenance", "bot"):
+    for nom in ("api", "mcp", "maintenance", "bot", "discord"):
         assert "./data:/app/data" in compose["services"][nom]["volumes"]
 
 
@@ -70,3 +71,14 @@ def test_image_figee_sans_secret_ni_donnees():
     assert re.search(r"^USER maintidoc$", dockerfile, re.M)
     ignores = (config.ROOT / ".dockerignore").read_text(encoding="utf-8").split()
     assert {".env", "data", "outputs", ".venv", ".git"} <= set(ignores)
+
+
+def test_compose_declare_le_bot_discord(compose):
+    discord = compose["services"]["discord"]
+    # Comme le bot Telegram : profil facultatif, il exige un jeton dans .env.
+    assert discord["profiles"] == ["bot"]
+    assert discord["command"] == ["maintidoc-discord"]
+    assert discord["depends_on"] == ["api"]
+    exemple = (config.ROOT / ".env.example").read_text(encoding="utf-8")
+    assert re.search(r"^DISCORD_BOT_TOKEN=$", exemple, re.MULTILINE)
+    assert re.search(r"^DISCORD_GUILD_ID=$", exemple, re.MULTILINE)

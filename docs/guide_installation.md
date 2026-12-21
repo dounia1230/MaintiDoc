@@ -15,6 +15,7 @@ Ce guide installe le prototype sur un poste, soit directement avec uv, soit avec
 | Modèles Ollama | `qwen3.5:4b` (réponses et descriptions), `bge-m3` (embeddings, dimension 1024) | `.env` |
 | CLIP | `xlm-roberta-base-ViT-B-32`, poids `laion5b_s13b_b90k` (licence MIT) | `.env` |
 | Reranker | `BAAI/bge-reranker-v2-m3` | `.env` (`RERANKER_MODEL`) |
+| Bot Discord | discord.py 2.7.1 | `uv.lock` |
 | Bot Telegram | aiogram 3.34.0 | `uv.lock` |
 
 Les modèles Hugging Face (CLIP, reranker, Qwen2.5-VL facultatif) se téléchargent au premier usage, dans le cache de l'utilisateur ou dans le volume `modeles_hf` de Compose.
@@ -35,7 +36,8 @@ uv run python -c "import secrets; print(secrets.token_urlsafe(32))"   # à colle
 ```
 
 - `MAINTIDOC_SECRET` (32 caractères au moins) signe l'identité transmise aux serveurs MCP et les jetons d'approbation des tickets. L'API et les deux serveurs MCP doivent avoir la même valeur.
-- `TELEGRAM_BOT_TOKEN` : seulement pour le bot, jeton donné par @BotFather.
+- `DISCORD_BOT_TOKEN` : seulement pour le bot Discord (voir [Bot Discord](#bot-discord)). `DISCORD_GUILD_ID`, facultatif, publie les commandes slash tout de suite sur le serveur de l'équipe.
+- `TELEGRAM_BOT_TOKEN` : seulement pour le bot Telegram, jeton donné par @BotFather.
 
 ## Option A : installation locale avec uv
 
@@ -59,6 +61,7 @@ uv run maintidoc-mcp            # serveur MCP documentaire, 127.0.0.1:24001
 uv run maintidoc-maintenance    # serveur MCP de maintenance simulé, 127.0.0.1:24002
 uv run maintidoc-api            # API, http://127.0.0.1:8010/docs
 uv run streamlit run clients/streamlit_app.py   # interface, http://127.0.0.1:8503
+uv run maintidoc-discord        # facultatif : bot Discord
 uv run maintidoc-bot            # facultatif : bot Telegram
 ```
 
@@ -87,9 +90,18 @@ docker compose up -d                            # qdrant, mcp, maintenance, api,
   ```
 
   Le service réserve le GPU NVIDIA (pilote et NVIDIA Container Toolkit requis).
-- **Bot Telegram** : `docker compose --profile bot up -d`, avec `TELEGRAM_BOT_TOKEN` dans `.env`.
+- **Bots** : `docker compose --profile bot up -d discord` (ou `bot` pour Telegram, ou les deux sans nom de service), avec le jeton correspondant dans `.env`.
 - **Indexation** : depuis Streamlit avec un compte chef d'équipe, ou `docker compose stop mcp`, puis `docker compose run --rm mcp maintidoc-index`, puis `docker compose start mcp`.
 - Sous Linux, le dossier `data/` doit être accessible en écriture à l'utilisateur 1000, celui des conteneurs.
+
+## Bot Discord
+
+La feuille de route demande un bot Telegram ou Discord (L4.1) ; les deux partagent la même logique et les mêmes contrôles.
+
+1. Sur https://discord.com/developers/applications : **New Application**, puis onglet **Bot** : **Reset Token**, et copiez le jeton dans `.env` (`DISCORD_BOT_TOKEN=…`), jamais dans le dépôt. Aucune intention privilégiée n'est nécessaire (« Message Content » peut rester désactivé).
+2. Onglet **OAuth2 → URL Generator** : portées `bot` et `applications.commands`, permission **Send Messages**. Ouvrez l'URL produite et choisissez le serveur de l'équipe.
+3. Facultatif : dans Discord, **Paramètres → Avancés → Mode développeur**, puis clic droit sur le serveur → **Copier l'identifiant du serveur**, à mettre dans `DISCORD_GUILD_ID`. Les commandes slash y apparaissent alors tout de suite, mais seulement sur ce serveur ; en message privé, le bot comprend aussi les commandes tapées (`/approve`, `/history IMP-CASA-01`…). Sans `DISCORD_GUILD_ID`, les commandes sont publiées partout, serveurs et messages privés.
+4. Lancez l'API et les deux serveurs MCP, puis `uv run maintidoc-discord`. Le bot apparaît en ligne.
 
 ## Vérification
 
@@ -110,4 +122,5 @@ uv run pytest -q                                # tests sans Ollama ni serveur Q
 | `/health` signale Ollama absent depuis Compose | Sous Linux, Ollama de l'hôte n'écoute par défaut que sur 127.0.0.1 : définissez `OLLAMA_HOST=0.0.0.0` sur l'hôte, ou utilisez le profil `ollama`. |
 | 421 « Invalid Host header » d'un serveur MCP | L'URL appelée ne correspond pas à `MCP_URL` ou `MAINTENANCE_MCP_URL` : gardez les valeurs de `docker-compose.yml`. |
 | 429 « Trop de requêtes » | Limites par compte : `LIMITE_QUESTIONS_MINUTE`, `LIMITE_REQUETES_MINUTE`, `LIMITE_BOT_MINUTE` dans `.env`. |
-| Le bot ne démarre pas | `TELEGRAM_BOT_TOKEN` absent de `.env`. |
+| Le bot ne démarre pas | `DISCORD_BOT_TOKEN` ou `TELEGRAM_BOT_TOKEN` absent de `.env`. |
+| Les commandes slash n'apparaissent pas dans Discord | Invitation sans la portée `applications.commands`, ou publication globale encore en cours : renseignez `DISCORD_GUILD_ID` et relancez le bot. |

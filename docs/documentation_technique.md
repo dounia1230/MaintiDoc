@@ -8,7 +8,7 @@ Ce document décrit le fonctionnement interne du prototype : composants, parcour
 flowchart TB
     subgraph Clients
         S[Streamlit<br/>clients/streamlit_app.py]
-        B[Bot Telegram<br/>bot/telegram.py]
+        B[Bots Discord et Telegram<br/>bot/service.py, discord_bot.py, telegram.py]
         C[Client terminal<br/>clients/cli.py]
     end
     subgraph API[API FastAPI — api/main.py]
@@ -120,7 +120,7 @@ Elle signe ensuite un jeton d'approbation (HMAC, 2 minutes) lié au contenu exac
 | Assertion d'identité HMAC (5 minutes) vers les serveurs MCP | `security/jetons.py`, `mcp/identite.py` |
 | Filtre Qdrant `metadata.droits_acces` appliqué par le serveur MCP | `retrieval/vector_store.py`, `mcp/server.py` |
 | Jeton d'approbation lié au contenu et au compte ; idempotence | `security/jetons.py`, `mcp/maintenance_outils.py` |
-| Liaison Telegram par code à usage unique, clé propre au canal | `security/liaisons.py` |
+| Liaison Discord ou Telegram par code à usage unique, clé propre au canal ; réponses Discord éphémères en serveur | `security/liaisons.py`, `bot/discord_bot.py` |
 | Limites d'appels par compte (429), par adresse pour la liaison | `security/limites.py`, `api/main.py` |
 | Données non fiables délimitées (extraits, descriptions, historique), agent documentaire sans outil d'action | `retrieval/rag.py`, `agents/maintenance.py` |
 | Hôtes et origines autorisés (rebond DNS) sur l'API et les serveurs MCP | `api/main.py`, `mcp/ecoute.py` |
@@ -142,7 +142,8 @@ Toutes les variables sont dans `.env` (modèle : `.env.example`).
 | `OCR_TESSDATA`, `OCR_LANGUES`, `OCR_DPI` | `data/modeles/tessdata`, `fra+eng`, `300` | OCR |
 | `LIMITE_QUESTIONS_MINUTE`, `LIMITE_REQUETES_MINUTE`, `LIMITE_BOT_MINUTE` | `10`, `120`, `20` | Limites d'appels |
 | `MAINTIDOC_SECRET` | aucun (obligatoire) | Secret HMAC partagé par l'API et les serveurs MCP |
-| `TELEGRAM_BOT_TOKEN` | vide | Jeton du bot |
+| `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID` | vide | Jeton du bot Discord ; serveur où publier tout de suite les commandes slash (facultatif) |
+| `TELEGRAM_BOT_TOKEN` | vide | Jeton du bot Telegram |
 
 Les chemins de données passent par `config.dossier(...)` et `config.DATA`, lus au moment de l'appel.
 
