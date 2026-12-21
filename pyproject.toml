@@ -32,6 +32,7 @@ dependencies = [
     "bitsandbytes>=0.51 ; sys_platform != 'darwin'",
     "peft>=0.17",
     "aiogram>=3.15,<4",
+    "discord-py>=2.7,<3",
 ]
 
 [project.scripts]
@@ -43,6 +44,7 @@ maintidoc-dataset = "maintidoc.training.cli:main"
 maintidoc-reranker = "maintidoc.training.cli:main_reranker"
 maintidoc-comptes = "maintidoc.security.comptes:main"
 maintidoc-bot = "maintidoc.bot.telegram:main"
+maintidoc-discord = "maintidoc.bot.discord_bot:main"
 maintidoc-banc = "maintidoc.evaluation.banc:main"
 
 # PyTorch avec CUDA 13.2 sous Windows et Linux (GPU NVIDIA, pilote récent) ;

@@ -1,0 +1,307 @@
+"""Bot Discord sans réseau : interactions, messages et pièces jointes simulés."""
+
+import asyncio
+from types import SimpleNamespace
+
+import discord
+import pytest
+
+from maintidoc import config
+from maintidoc.api import client as api_client
+from maintidoc.bot import discord_bot
+from maintidoc.bot.service import Liaisons, ServiceBot
+from maintidoc.security.limites import LimiteDebit
+
+COMPTE = {"identifiant": "tech.casa", "role": "technicien", "sites": ["CASA"]}
+REPONSE = "Nettoyez la tête (manuel.pdf, page 4)."
+ALICE = 101
+
+
+class FausseReponse:
+    def __init__(self, notes):
+        self.notes = notes
+
+    async def defer(self, **options):
+        self.notes.append(("defer", options))
+
+
+class FausseSuite:
+    def __init__(self, notes):
+        self.notes = notes
+
+    async def send(self, contenu, **options):
+        self.notes.append(("send", contenu, options))
+
+
+def interaction(serveur: bool):
+    notes = []
+    return SimpleNamespace(
+        guild=SimpleNamespace(id=9) if serveur else None,
+        user=SimpleNamespace(id=ALICE),
+        response=FausseReponse(notes),
+        followup=FausseSuite(notes),
+        notes=notes,
+    )
+
+
+class FaussePiece:
+    def __init__(self, identifiant=55, nom="photo.jpg", type_contenu="image/jpeg"):
+        self.id = identifiant
+        self.filename = nom
+        self.content_type = type_contenu
+
+    async def read(self):
+        return b"img"
+
+
+def message(contenu="", pieces=(), serveur=False, robot=False):
+    return SimpleNamespace(
+        content=contenu,
+        attachments=list(pieces),
+        guild=SimpleNamespace(id=9) if serveur else None,
+        author=SimpleNamespace(id=ALICE, bot=robot),
+    )
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    appels = []
+
+    def noter(nom, resultat):
+        def appel(*args, **kwargs):
+            appels.append((nom, args, kwargs))
+            return resultat
+
+        return appel
+
+    api = SimpleNamespace(
+        ErreurAPI=api_client.ErreurAPI,
+        lier_compte=noter("lier_compte", {"cle": "cle-dc", "compte": COMPTE}),
+        poser_question=noter("poser_question", {"reponse": REPONSE}),
+        importer_photo=noter("importer_photo", "photo_abc.jpg"),
+    )
+    bot = ServiceBot(
+        Liaisons(discord_bot.chemin_liaisons()),
+        canal="discord",
+        textes=discord_bot.TEXTES_DISCORD,
+        api=api,
+        limite=LimiteDebit(100, 60),
+        longueur_max=discord_bot.LONGUEUR_REPONSE,
+    )
+    bot.liaisons.enregistrer(ALICE, "cle-dc", "tech.casa")
+    bot.appels = appels
+    return bot
+
+
+def noms(service):
+    return [nom for nom, _, _ in service.appels]
+
+
+def test_decouper_au_saut_de_ligne():
+    texte = "a" * 1500 + "\n" + "b" * 1000
+    assert discord_bot.decouper(texte) == ["a" * 1500, "b" * 1000]
+
+
+def test_decouper_ligne_trop_longue():
+    texte = "x" * 4500
+    morceaux = discord_bot.decouper(texte)
+    assert [len(m) for m in morceaux] == [2000, 2000, 500]
+    assert "".join(morceaux) == texte
+
+
+def test_decouper_texte_court():
+    assert discord_bot.decouper("Bonjour") == ["Bonjour"]
+
+
+async def produire(texte):
+    return texte
+
+
+def test_commande_en_serveur_est_ephemere():
+    inter = interaction(serveur=True)
+    asyncio.run(discord_bot.repondre(inter, lambda: produire("ok")))
+    assert inter.notes == [
+        ("defer", {"ephemeral": True, "thinking": True}),
+        ("send", "ok", {"ephemeral": True}),
+    ]
+
+
+def test_commande_en_prive_n_est_pas_ephemere():
+    inter = interaction(serveur=False)
+    asyncio.run(discord_bot.repondre(inter, lambda: produire("ok")))
+    assert inter.notes == [
+        ("defer", {"ephemeral": False, "thinking": True}),
+        ("send", "ok", {"ephemeral": False}),
+    ]
+
+
+def test_reponse_longue_envoyee_en_plusieurs_messages():
+    inter = interaction(serveur=False)
+    asyncio.run(discord_bot.repondre(inter, lambda: produire("y" * 4500)))
+    envois = [note for note in inter.notes if note[0] == "send"]
+    assert [len(contenu) for _, contenu, _ in envois] == [2000, 2000, 500]
+
+
+def test_erreur_inattendue_envoie_un_message():
+    async def echec():
+        raise RuntimeError("API arrêtée")
+
+    inter = interaction(serveur=True)
+    asyncio.run(discord_bot.repondre(inter, echec))
+    assert inter.notes[-1] == ("send", discord_bot.ERREUR, {"ephemeral": True})
+
+
+def test_photo_privee_avec_legende_est_analysee(service):
+    piece = FaussePiece(55, "IMG_0001.JPG")
+    reponses = asyncio.run(
+        discord_bot.traiter_message(service, message("Quel voyant ?", [piece]))
+    )
+    assert reponses == [REPONSE]
+    assert service.appels[0] == (
+        "importer_photo",
+        ("discord_55.jpg", b"img"),
+        {"cle": "cle-dc"},
+    )
+    assert service.appels[1] == (
+        "poser_question",
+        ("Quel voyant ?", "photo_abc.jpg"),
+        {"cle": "cle-dc"},
+    )
+
+
+def test_photo_privee_sans_legende_attend_la_question(service):
+    reponses = asyncio.run(
+        discord_bot.traiter_message(service, message("", [FaussePiece()]))
+    )
+    assert reponses == [discord_bot.TEXTES_DISCORD.photo_recue]
+    assert noms(service) == ["importer_photo"]
+
+
+def test_texte_prive_est_une_question(service):
+    reponses = asyncio.run(
+        discord_bot.traiter_message(service, message("Comment nettoyer la tête ?"))
+    )
+    assert reponses == [REPONSE]
+    assert service.appels == [
+        ("poser_question", ("Comment nettoyer la tête ?", ""), {"cle": "cle-dc"})
+    ]
+
+
+def test_piece_jointe_non_image_refusee_en_prive(service):
+    pdf = FaussePiece(56, "manuel.pdf", "application/pdf")
+    reponses = asyncio.run(
+        discord_bot.traiter_message(service, message("Lis ceci", [pdf]))
+    )
+    assert reponses == [discord_bot.NON_IMAGE]
+    assert service.appels == []
+
+
+def test_messages_ignores(service):
+    for ignore in (
+        message("Bonjour", robot=True),
+        message("Bonjour", serveur=True),
+        message("", [FaussePiece()], serveur=True),
+    ):
+        assert asyncio.run(discord_bot.traiter_message(service, ignore)) == []
+    assert service.appels == []
+
+
+def test_message_prive_vide_donne_l_aide(service):
+    reponses = asyncio.run(discord_bot.traiter_message(service, message("  ")))
+    assert reponses == [discord_bot.TEXTES_DISCORD.aide]
+
+
+def test_liaison_par_start_sur_le_canal_discord(service):
+    service.liaisons.oublier(ALICE)
+    texte = asyncio.run(service.demarrer(ALICE, "ABCD2345"))
+    assert texte.startswith("Compte lié : tech.casa")
+    assert service.appels == [("lier_compte", ("ABCD2345", "discord"), {})]
+
+
+@pytest.fixture
+def arbre(service):
+    client = discord.Client(intents=discord.Intents.default())
+    return discord_bot.creer_arbre(client, service)
+
+
+def commande(arbre, nom):
+    return next(c for c in arbre.get_commands() if c.name == nom)
+
+
+def test_arbre_declare_les_commandes_de_la_feuille_de_route(arbre):
+    assert {c.name for c in arbre.get_commands()} == {
+        "start",
+        "ask",
+        "analyze",
+        "history",
+        "tickets",
+        "create_ticket",
+        "approve",
+        "cancel",
+        "help",
+    }
+
+
+def test_analyze_avec_photo_importe_puis_analyse(arbre, service):
+    inter = interaction(serveur=True)
+    asyncio.run(
+        commande(arbre, "analyze").callback(
+            inter, question="Quel voyant ?", photo=FaussePiece(57)
+        )
+    )
+    assert noms(service) == ["importer_photo", "poser_question"]
+    assert inter.notes[-1] == ("send", REPONSE, {"ephemeral": True})
+
+
+def test_analyze_refuse_une_piece_jointe_non_image(arbre, service):
+    inter = interaction(serveur=False)
+    pdf = FaussePiece(58, "manuel.pdf", "application/pdf")
+    asyncio.run(commande(arbre, "analyze").callback(inter, question="?", photo=pdf))
+    assert service.appels == []
+    assert inter.notes[-1] == ("send", discord_bot.NON_IMAGE, {"ephemeral": False})
+
+
+def test_analyze_sans_photo_utilise_la_derniere(arbre, service):
+    inter = interaction(serveur=False)
+    asyncio.run(commande(arbre, "analyze").callback(inter, question="Quel voyant ?"))
+    assert inter.notes[-1][1] == discord_bot.TEXTES_DISCORD.sans_photo
+
+
+def test_ask_passe_par_le_service(arbre, service):
+    inter = interaction(serveur=True)
+    asyncio.run(commande(arbre, "ask").callback(inter, question="Bourrage papier ?"))
+    assert service.appels == [
+        ("poser_question", ("Bourrage papier ?", ""), {"cle": "cle-dc"})
+    ]
+    assert inter.notes[-1] == ("send", REPONSE, {"ephemeral": True})
+
+
+def test_main_sans_jeton_explique(monkeypatch):
+    monkeypatch.setattr(config, "DISCORD_BOT_TOKEN", "")
+    with pytest.raises(SystemExit, match="DISCORD_BOT_TOKEN"):
+        discord_bot.main()
+
+
+def test_photo_sans_legende_puis_texte_analyse_la_photo(service):
+    asyncio.run(discord_bot.traiter_message(service, message("", [FaussePiece()])))
+    asyncio.run(discord_bot.traiter_message(service, message("Quel voyant ?")))
+    asyncio.run(discord_bot.traiter_message(service, message("Et le bac ?")))
+    questions = [args for nom, args, _ in service.appels if nom == "poser_question"]
+    # La question qui suit la photo porte sur elle ; la suivante redevient une question
+    # documentaire simple.
+    assert questions == [("Quel voyant ?", "photo_abc.jpg"), ("Et le bac ?", "")]
+
+
+def test_commandes_tapees_en_prive(service):
+    service.liaisons.oublier(ALICE)
+    assert asyncio.run(
+        discord_bot.traiter_message(service, message("/start abcd-2345"))
+    )[0].startswith("Compte lié : tech.casa")
+    assert asyncio.run(discord_bot.traiter_message(service, message("/approve"))) == [
+        "Aucun brouillon de ticket en attente."
+    ]
+    assert asyncio.run(discord_bot.traiter_message(service, message("/help"))) == [
+        discord_bot.TEXTES_DISCORD.aide
+    ]
+    assert service.appels == [("lier_compte", ("abcd-2345", "discord"), {})]

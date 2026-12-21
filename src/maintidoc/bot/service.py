@@ -137,6 +137,8 @@ class ServiceBot:
         self.longueur_max = longueur_max
         self.photos: dict[int, str] = {}
         self.brouillons: dict[int, dict] = {}
+        # Photo reçue sans légende : le prochain message libre porte sur elle.
+        self.question_attendue: set[int] = set()
 
     def _couper(self, texte: str) -> str:
         return couper(texte, self.longueur_max)
@@ -220,20 +222,26 @@ class ServiceBot:
             return erreur
         self.photos[utilisateur] = reference
         question = re.sub(r"^/analyze(@\w+)?", "", legende.strip()).strip()
-        return (
-            await self.analyser(utilisateur, question)
-            if question
-            else self.textes.photo_recue
-        )
+        if not question:
+            self.question_attendue.add(utilisateur)
+            return self.textes.photo_recue
+        return await self.analyser(utilisateur, question)
 
     async def analyser(self, utilisateur: int, question: str) -> str:
         if utilisateur not in self.photos:
             return self.textes.sans_photo
         if not question.strip():
             return self.textes.photo_recue
+        self.question_attendue.discard(utilisateur)
         return await self._question(
             utilisateur, question.strip(), self.photos[utilisateur]
         )
+
+    async def message_libre(self, utilisateur: int, texte: str) -> str:
+        """Texte sans commande : question sur la photo qui l'attend, sinon question simple."""
+        if utilisateur in self.question_attendue:
+            return await self.analyser(utilisateur, texte)
+        return await self.demander(utilisateur, texte)
 
     async def historique(self, utilisateur: int, equipement: str) -> str:
         if not equipement.strip():
