@@ -349,3 +349,25 @@ def test_question_refusee_garde_la_photo_en_attente(service):
     asyncio.run(discord_bot.traiter_message(service, message("Quel voyant ?")))
     questions = [args for nom, args, _ in service.appels if nom == "poser_question"]
     assert questions == [("Quel voyant ?", "photo_abc.jpg")]
+
+
+def test_commandes_seulement_en_message_prive_et_installees_sur_le_compte(arbre):
+    for commande_slash in arbre.get_commands():
+        description = commande_slash.to_dict(arbre)
+        # 1 = BOT_DM (message privé avec le bot) ; 1 = USER_INSTALL (compte utilisateur).
+        assert description["contexts"] == [1], commande_slash.name
+        assert description["integration_types"] == [1], commande_slash.name
+
+
+def test_demarrage_publie_les_commandes_partout(service, monkeypatch):
+    # Un ancien DISCORD_GUILD_ID dans .env ne limite plus la publication à un serveur.
+    monkeypatch.setattr(config, "DISCORD_GUILD_ID", "123", raising=False)
+    client = discord_bot.ClientMaintidoc(service)
+    publications = []
+
+    async def publier(**options):
+        publications.append(options)
+
+    monkeypatch.setattr(client.arbre, "sync", publier)
+    asyncio.run(client.setup_hook())
+    assert publications == [{}]

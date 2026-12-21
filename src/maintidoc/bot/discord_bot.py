@@ -1,10 +1,11 @@
 """Bot Discord (discord.py) relié à l'API FastAPI, comme Streamlit (livrable L4.1).
 
 Commandes slash de la feuille de route : /start CODE, /ask, /analyze (avec une photo en
-pièce jointe), /history, /tickets, /create_ticket, /approve et /cancel, plus /help. En
-serveur, chaque réponse est éphémère (visible par son auteur seul). En message privé, une
-photo envoyée au bot est analysée avec sa légende ; un texte simple est une question, et
-les commandes peuvent aussi être tapées (« /history IMP-CASA-01 »).
+pièce jointe), /history, /tickets, /create_ticket, /approve et /cancel, plus /help. Le bot
+s'installe sur le compte Discord de l'utilisateur (« Ajouter à mes applications »), pas sur
+un serveur, et ne répond qu'en message privé : une photo envoyée au bot est analysée avec
+sa légende, un texte simple est une question, et les commandes peuvent aussi être tapées
+(« /history IMP-CASA-01 »). Les messages de serveur sont ignorés.
 
 La logique, commune avec Telegram, est dans maintidoc.bot.service. Liaison : dans
 Streamlit, « Lier une messagerie » donne un code à usage unique ; /start CODE l'échange
@@ -29,13 +30,12 @@ TEXTES_DISCORD = Textes(
     aide=(
         "MAINTiDOC répond à partir des manuels et du parc de maintenance.\n"
         "/ask question — question sur la documentation\n"
-        "/analyze question photo — analyse d'une photo de l'appareil ; en message "
-        "privé, envoyez simplement la photo avec votre question en légende\n"
+        "Photo avec votre question en légende — analyse d'une photo de l'appareil "
+        "(ou /analyze question photo)\n"
         "/history IMP-CASA-01 — historique d'un équipement\n"
         "/tickets IMP-CASA-01 — tickets ouverts\n"
         "/create_ticket IMP-CASA-01 description — brouillon de ticket\n"
         "/approve ou /cancel — décider du brouillon affiché\n"
-        "Dans un serveur, les réponses ne sont visibles que par vous.\n"
         "Le système ne pilote aucun équipement et ne donne aucun diagnostic garanti."
     ),
     non_lie=(
@@ -47,8 +47,8 @@ TEXTES_DISCORD = Textes(
         "Streamlit, puis envoyez : /start CODE"
     ),
     sans_photo=(
-        "Envoyez d'abord une photo de l'appareil : en message privé avec votre question "
-        "en légende, ou avec /analyze et l'option photo."
+        "Envoyez d'abord une photo de l'appareil, avec votre question en légende, ou "
+        "utilisez /analyze avec l'option photo."
     ),
     photo_recue="Photo reçue. Envoyez maintenant votre question sur cette photo.",
 )
@@ -162,7 +162,15 @@ def creer_arbre(
     client: discord.Client, service: ServiceBot
 ) -> app_commands.CommandTree:
     """Commandes slash → ServiceBot, chacune par repondre()."""
-    arbre = app_commands.CommandTree(client)
+    # Message privé avec le bot seulement, application installée sur le compte de
+    # l'utilisateur : les réponses, photos et brouillons ne passent par aucun serveur.
+    arbre = app_commands.CommandTree(
+        client,
+        allowed_contexts=app_commands.AppCommandContext(
+            guild=False, dm_channel=True, private_channel=False
+        ),
+        allowed_installs=app_commands.AppInstallationType(guild=False, user=True),
+    )
 
     def lancer(interaction: discord.Interaction, nom: str, argument: str = ""):
         return repondre(
@@ -246,13 +254,8 @@ class ClientMaintidoc(discord.Client):
         self.arbre = creer_arbre(self, service)
 
     async def setup_hook(self) -> None:
-        if config.DISCORD_GUILD_ID:
-            # Publication immédiate sur le serveur de l'équipe (pas en message privé).
-            serveur = discord.Object(id=int(config.DISCORD_GUILD_ID))
-            self.arbre.copy_global_to(guild=serveur)
-            await self.arbre.sync(guild=serveur)
-        else:
-            await self.arbre.sync()
+        # Commandes globales : seules celles-ci apparaissent en message privé.
+        await self.arbre.sync()
 
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or message.guild is not None:

@@ -275,7 +275,7 @@ maintidoc/
 | `security/liaisons.py` | Codes de liaison à usage unique (10 minutes) et clés propres à chaque canal (Discord, Telegram), rattachées au compte |
 | `security/limites.py` | Limites d'appels par utilisateur sur une fenêtre glissante (API et bot) |
 | `bot/service.py` | Logique commune des bots : liaison du compte, questions, photo, historique, tickets, brouillon et approbation ; chaque méthode renvoie le texte à envoyer |
-| `bot/discord_bot.py` | Bot Discord (discord.py) : commandes slash éphémères en serveur, photo et questions en message privé, réponses découpées à 2 000 caractères |
+| `bot/discord_bot.py` | Bot Discord (discord.py) installé sur le compte de l'utilisateur et utilisé en message privé seulement : commandes slash, photo et questions, réponses découpées à 2 000 caractères |
 | `bot/telegram.py` | Bot Telegram (aiogram) : commandes et photo avec légende |
 | `agents/` | État, nœuds, graphe LangGraph, branche maintenance et registre de garanties fictif |
 | `clients/streamlit_app.py`, `clients/cli.py`, `clients/discord_bot.py`, `clients/telegram_bot.py` | Interface Streamlit, client terminal et lanceurs des bots |
@@ -514,11 +514,11 @@ uv run python -m maintidoc.agents.garantie PX200-0042
 uv run maintidoc-discord   # exige DISCORD_BOT_TOKEN dans .env, l'API et les deux serveurs MCP démarrés
 ```
 
-1. Créez une application sur le [Developer Portal](https://discord.com/developers/applications), copiez le jeton de l'onglet **Bot** dans `.env` (`DISCORD_BOT_TOKEN`), jamais dans le dépôt, puis invitez le bot avec les portées `bot` et `applications.commands` (détail dans le [guide d'installation](docs/guide_installation.md#bot-discord)).
+1. Créez une application sur le [Developer Portal](https://discord.com/developers/applications), copiez le jeton de l'onglet **Bot** dans `.env` (`DISCORD_BOT_TOKEN`), jamais dans le dépôt. Dans l'onglet **Installation**, gardez seulement **User Install** (portée `applications.commands`), puis ouvrez le lien d'installation et choisissez « Ajouter à mes applications » (détail dans le [guide d'installation](docs/guide_installation.md#bot-discord)). Le bot n'est sur aucun serveur.
 2. Dans Streamlit, connectez-vous puis cliquez sur « Lier une messagerie (Discord ou Telegram) » ; envoyez au bot `/start CODE`. Le bot garde la clé du canal `discord` dans `data/securite/discord.sqlite` (ignoré par git).
-3. En message privé, envoyez une photo avec la question en légende (ou la photo, puis la question), ou un texte simple pour une question documentaire. Dans un serveur, utilisez les commandes slash : `/ask`, `/analyze` (option photo), `/history`, `/tickets`, `/create_ticket`, `/approve`, `/cancel`, `/help` ; les réponses n'y sont visibles que par leur auteur.
+3. Ouvrez un message privé avec le bot. Envoyez une photo avec la question en légende (ou la photo, puis la question), ou un texte simple pour une question documentaire. Les commandes slash `/ask`, `/analyze` (option photo), `/history`, `/tickets`, `/create_ticket`, `/approve`, `/cancel` et `/help` ne fonctionnent qu'en message privé avec le bot, et peuvent aussi être tapées en texte.
 
-`DISCORD_GUILD_ID` (facultatif) publie les commandes tout de suite sur ce serveur seulement ; en message privé, les commandes tapées (`/approve`, `/history IMP-CASA-01`) fonctionnent toujours. Aucune intention privilégiée n'est demandée.
+Aucune intention privilégiée n'est demandée ; les messages de serveur sont ignorés.
 
 ### Bot Telegram
 

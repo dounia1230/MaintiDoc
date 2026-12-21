@@ -36,7 +36,7 @@ uv run python -c "import secrets; print(secrets.token_urlsafe(32))"   # à colle
 ```
 
 - `MAINTIDOC_SECRET` (32 caractères au moins) signe l'identité transmise aux serveurs MCP et les jetons d'approbation des tickets. L'API et les deux serveurs MCP doivent avoir la même valeur.
-- `DISCORD_BOT_TOKEN` : seulement pour le bot Discord (voir [Bot Discord](#bot-discord)). `DISCORD_GUILD_ID`, facultatif, publie les commandes slash tout de suite sur le serveur de l'équipe.
+- `DISCORD_BOT_TOKEN` : seulement pour le bot Discord (voir [Bot Discord](#bot-discord)).
 - `TELEGRAM_BOT_TOKEN` : seulement pour le bot Telegram, jeton donné par @BotFather.
 
 ## Option A : installation locale avec uv
@@ -99,9 +99,9 @@ docker compose up -d                            # qdrant, mcp, maintenance, api,
 La feuille de route demande un bot Telegram ou Discord (L4.1) ; les deux partagent la même logique et les mêmes contrôles.
 
 1. Sur https://discord.com/developers/applications : **New Application**, puis onglet **Bot** : **Reset Token**, et copiez le jeton dans `.env` (`DISCORD_BOT_TOKEN=…`), jamais dans le dépôt. Aucune intention privilégiée n'est nécessaire (« Message Content » peut rester désactivé).
-2. Onglet **OAuth2 → URL Generator** : portées `bot` et `applications.commands`, permission **Send Messages**. Ouvrez l'URL produite et choisissez le serveur de l'équipe.
-3. Facultatif : dans Discord, **Paramètres → Avancés → Mode développeur**, puis clic droit sur le serveur → **Copier l'identifiant du serveur**, à mettre dans `DISCORD_GUILD_ID`. Les commandes slash y apparaissent alors tout de suite, mais seulement sur ce serveur ; en message privé, le bot comprend aussi les commandes tapées (`/approve`, `/history IMP-CASA-01`…). Sans `DISCORD_GUILD_ID`, les commandes sont publiées partout, serveurs et messages privés.
-4. Lancez l'API et les deux serveurs MCP, puis `uv run maintidoc-discord`. Le bot apparaît en ligne.
+2. Onglet **Installation** : dans « Installation Contexts », cochez **User Install** et décochez **Guild Install** ; dans « Default Install Settings », portée `applications.commands` pour User Install. Enregistrez. Le bot ne sera installé sur aucun serveur : chacun l'ajoute à son propre compte.
+3. Ouvrez le lien d'installation (« Discord Provided Link » de la même page, ou `https://discord.com/oauth2/authorize?client_id=<ID de l'application>&integration_type=1&scope=applications.commands`) et choisissez **Ajouter à mes applications**.
+4. Lancez l'API et les deux serveurs MCP, puis `uv run maintidoc-discord`. Le bot apparaît en ligne ; ouvrez un message privé avec lui (depuis **Applications** ou son profil). Les commandes slash ne fonctionnent que dans ce message privé ; le bot comprend aussi les commandes tapées en texte (`/approve`, `/history IMP-CASA-01`).
 
 ## Vérification
 
@@ -123,4 +123,4 @@ uv run pytest -q                                # tests sans Ollama ni serveur Q
 | 421 « Invalid Host header » d'un serveur MCP | L'URL appelée ne correspond pas à `MCP_URL` ou `MAINTENANCE_MCP_URL` : gardez les valeurs de `docker-compose.yml`. |
 | 429 « Trop de requêtes » | Limites par compte : `LIMITE_QUESTIONS_MINUTE`, `LIMITE_REQUETES_MINUTE`, `LIMITE_BOT_MINUTE` dans `.env`. |
 | Le bot ne démarre pas | `DISCORD_BOT_TOKEN` ou `TELEGRAM_BOT_TOKEN` absent de `.env`. |
-| Les commandes slash n'apparaissent pas dans Discord | Invitation sans la portée `applications.commands`, ou publication globale encore en cours : renseignez `DISCORD_GUILD_ID` et relancez le bot. |
+| Les commandes slash n'apparaissent pas dans Discord | Application non ajoutée à votre compte (User Install), ou publication encore en cours : relancez Discord. Les commandes tapées en texte fonctionnent en attendant. |

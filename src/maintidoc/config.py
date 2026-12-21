@@ -41,10 +41,8 @@ LIMITE_REQUETES_MINUTE = int(os.getenv("LIMITE_REQUETES_MINUTE", "120"))
 LIMITE_BOT_MINUTE = int(os.getenv("LIMITE_BOT_MINUTE", "20"))
 # Bot Telegram : jeton donné par @BotFather (secret, dans .env uniquement).
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
-# Bot Discord : jeton du Developer Portal (secret, dans .env uniquement). DISCORD_GUILD_ID,
-# facultatif, publie les commandes slash tout de suite sur ce serveur.
+# Bot Discord : jeton du Developer Portal (secret, dans .env uniquement).
 DISCORD_BOT_TOKEN = os.getenv("DISCORD_BOT_TOKEN", "")
-DISCORD_GUILD_ID = os.getenv("DISCORD_GUILD_ID", "")
 
 
 def signature_vision() -> str:

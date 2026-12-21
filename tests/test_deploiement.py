@@ -81,4 +81,4 @@ def test_compose_declare_le_bot_discord(compose):
     assert discord["depends_on"] == ["api"]
     exemple = (config.ROOT / ".env.example").read_text(encoding="utf-8")
     assert re.search(r"^DISCORD_BOT_TOKEN=$", exemple, re.MULTILINE)
-    assert re.search(r"^DISCORD_GUILD_ID=$", exemple, re.MULTILINE)
+    assert "DISCORD_GUILD_ID" not in exemple  # bot en message privé seulement
