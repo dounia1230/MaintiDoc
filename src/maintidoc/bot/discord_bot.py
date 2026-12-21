@@ -54,6 +54,8 @@ TEXTES_DISCORD = Textes(
 )
 NON_IMAGE = "Envoyez une photo (image) de l'appareil : les autres fichiers ne sont pas acceptés."
 ERREUR = "Une erreur est survenue. Réessayez dans un instant."
+PHOTO_MAX = 10 * 1024 * 1024  # Limite d'une pièce jointe Discord sans abonnement.
+TROP_LOURDE = "Photo trop lourde : 10 Mo au plus."
 COMMANDE_TAPEE = re.compile(r"^/(\w+)(?:@\S+)?\s*(.*)$", re.DOTALL)
 
 journal = logging.getLogger(__name__)
@@ -85,6 +87,19 @@ def est_image(piece) -> bool:
 
 def nom_photo(piece) -> str:
     return f"discord_{piece.id}{Path(piece.filename).suffix.lower() or '.jpg'}"
+
+
+async def lire_photo(
+    service: ServiceBot, utilisateur: int, piece
+) -> tuple[bytes | None, str | None]:
+    """(contenu, None), ou (None, refus) sans rien télécharger : type, taille, liaison."""
+    if not est_image(piece):
+        return None, NON_IMAGE
+    if piece.size > PHOTO_MAX:
+        return None, TROP_LOURDE
+    if refus := service.refus_avant_envoi(utilisateur):
+        return None, refus
+    return await piece.read(), None
 
 
 async def executer(
@@ -127,10 +142,11 @@ async def traiter_message(service: ServiceBot, message) -> list[str]:
     contenu = message.content.strip()
     if message.attachments:
         piece = message.attachments[0]
-        if not est_image(piece):
-            return [NON_IMAGE]
+        photo, refus = await lire_photo(service, utilisateur, piece)
+        if refus:
+            return [refus]
         texte = await service.recevoir_photo(
-            utilisateur, nom_photo(piece), await piece.read(), contenu
+            utilisateur, nom_photo(piece), photo, contenu
         )
     elif commande := COMMANDE_TAPEE.match(contenu):
         nom, argument = commande.groups()
@@ -194,10 +210,11 @@ def creer_arbre(
             utilisateur = interaction.user.id
             if photo is None:
                 return await service.analyser(utilisateur, question)
-            if not est_image(photo):
-                return NON_IMAGE
+            contenu, refus = await lire_photo(service, utilisateur, photo)
+            if refus:
+                return refus
             return await service.recevoir_photo(
-                utilisateur, nom_photo(photo), await photo.read(), question
+                utilisateur, nom_photo(photo), contenu, question
             )
 
         await repondre(interaction, produire)

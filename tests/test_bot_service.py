@@ -1,6 +1,7 @@
 """Service commun des bots de messagerie : canal, textes et longueur propres à chacun."""
 
 import asyncio
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -80,3 +81,20 @@ def test_telegram_garde_ses_textes_et_son_canal():
     assert telegram.TEXTES_TELEGRAM.non_lie == telegram.NON_LIE
     assert "Telegram" in telegram.NON_LIE
     assert bot_service.LONGUEUR_MAX == telegram.LONGUEUR_MAX == 4000
+
+
+def test_ancienne_table_telegram_migree(tmp_path):
+    # Base créée avant le service commun : colonne telegram_id.
+    chemin = tmp_path / "telegram.sqlite"
+    with sqlite3.connect(chemin) as conn:
+        conn.execute(
+            "CREATE TABLE liaisons (telegram_id INTEGER PRIMARY KEY, "
+            "cle TEXT NOT NULL, identifiant TEXT NOT NULL)"
+        )
+        conn.execute("INSERT INTO liaisons VALUES (5, 'cle-ancienne', 'tech.casa')")
+    conn.close()
+    liaisons = Liaisons(chemin)
+    assert liaisons.cle(5) == "cle-ancienne"
+    liaisons.enregistrer(6, "cle-neuve", "chef.casa")
+    liaisons.oublier(5)
+    assert (liaisons.cle(5), liaisons.cle(6)) == (None, "cle-neuve")

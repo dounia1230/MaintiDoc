@@ -50,6 +50,13 @@ class Liaisons:
             "CREATE TABLE IF NOT EXISTS liaisons (utilisateur_id INTEGER PRIMARY KEY, "
             "cle TEXT NOT NULL, identifiant TEXT NOT NULL)"
         )
+        colonnes = {ligne[1] for ligne in conn.execute("PRAGMA table_info(liaisons)")}
+        if "telegram_id" in colonnes:
+            # Base Telegram créée avant le service commun : même table, colonne renommée.
+            with conn:
+                conn.execute(
+                    "ALTER TABLE liaisons RENAME COLUMN telegram_id TO utilisateur_id"
+                )
         return conn
 
     def cle(self, utilisateur: int) -> str | None:
@@ -166,6 +173,10 @@ class ServiceBot:
                 return None, self.textes.liaison_perdue
             return None, erreur.message
 
+    def refus_avant_envoi(self, utilisateur: int) -> str | None:
+        """Refus à donner avant de télécharger une photo : compte non lié."""
+        return None if self.liaisons.cle(utilisateur) else self.textes.non_lie
+
     async def demarrer(self, utilisateur: int, code: str) -> str:
         aide = self.textes.aide
         if not code.strip():
@@ -210,6 +221,8 @@ class ServiceBot:
     async def demander(self, utilisateur: int, question: str) -> str:
         if not question.strip():
             return USAGE_ASK
+        # Une question explicite sans photo : la photo en attente ne la concerne plus.
+        self.question_attendue.discard(utilisateur)
         return await self._question(utilisateur, question.strip())
 
     async def recevoir_photo(
@@ -232,10 +245,17 @@ class ServiceBot:
             return self.textes.sans_photo
         if not question.strip():
             return self.textes.photo_recue
-        self.question_attendue.discard(utilisateur)
-        return await self._question(
-            utilisateur, question.strip(), self.photos[utilisateur]
+        resultat, erreur = await self._appeler(
+            utilisateur,
+            self.api.poser_question,
+            question.strip(),
+            self.photos[utilisateur],
         )
+        if erreur:
+            # Question refusée (débit, API) : la photo attend toujours sa question.
+            return erreur
+        self.question_attendue.discard(utilisateur)
+        return self._resultat_question(utilisateur, resultat)
 
     async def message_libre(self, utilisateur: int, texte: str) -> str:
         """Texte sans commande : question sur la photo qui l'attend, sinon question simple."""

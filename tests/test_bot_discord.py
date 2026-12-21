@@ -45,12 +45,17 @@ def interaction(serveur: bool):
 
 
 class FaussePiece:
-    def __init__(self, identifiant=55, nom="photo.jpg", type_contenu="image/jpeg"):
+    def __init__(
+        self, identifiant=55, nom="photo.jpg", type_contenu="image/jpeg", taille=3
+    ):
         self.id = identifiant
         self.filename = nom
         self.content_type = type_contenu
+        self.size = taille
+        self.lue = False
 
     async def read(self):
+        self.lue = True
         return b"img"
 
 
@@ -305,3 +310,42 @@ def test_commandes_tapees_en_prive(service):
         discord_bot.TEXTES_DISCORD.aide
     ]
     assert service.appels == [("lier_compte", ("abcd-2345", "discord"), {})]
+
+
+def test_photo_d_un_compte_non_lie_n_est_pas_telechargee(service):
+    service.liaisons.oublier(ALICE)
+    piece = FaussePiece()
+    reponses = asyncio.run(discord_bot.traiter_message(service, message("?", [piece])))
+    assert reponses == [discord_bot.TEXTES_DISCORD.non_lie]
+    assert not piece.lue and service.appels == []
+
+
+def test_photo_trop_lourde_refusee_sans_telechargement(service, arbre):
+    lourde = FaussePiece(taille=discord_bot.PHOTO_MAX + 1)
+    reponses = asyncio.run(discord_bot.traiter_message(service, message("?", [lourde])))
+    assert reponses == [discord_bot.TROP_LOURDE]
+    inter = interaction(serveur=True)
+    asyncio.run(commande(arbre, "analyze").callback(inter, question="?", photo=lourde))
+    assert inter.notes[-1] == ("send", discord_bot.TROP_LOURDE, {"ephemeral": True})
+    assert not lourde.lue and service.appels == []
+
+
+def test_ask_apres_une_photo_sans_legende_oublie_la_photo(service):
+    asyncio.run(discord_bot.traiter_message(service, message("", [FaussePiece()])))
+    asyncio.run(discord_bot.traiter_message(service, message("/ask Bourrage ?")))
+    asyncio.run(discord_bot.traiter_message(service, message("Et le bac ?")))
+    questions = [args for nom, args, _ in service.appels if nom == "poser_question"]
+    assert questions == [("Bourrage ?", ""), ("Et le bac ?", "")]
+
+
+def test_question_refusee_garde_la_photo_en_attente(service):
+    asyncio.run(discord_bot.traiter_message(service, message("", [FaussePiece()])))
+    limite = service.limite
+    service.limite = LimiteDebit(1, 60)
+    service.limite.attente(str(ALICE))  # quota de la minute épuisé
+    refus = asyncio.run(discord_bot.traiter_message(service, message("Quel voyant ?")))
+    assert refus[0].startswith("Trop de messages")
+    service.limite = limite
+    asyncio.run(discord_bot.traiter_message(service, message("Quel voyant ?")))
+    questions = [args for nom, args, _ in service.appels if nom == "poser_question"]
+    assert questions == [("Quel voyant ?", "photo_abc.jpg")]
