@@ -126,7 +126,7 @@ def importer_photo(nom: str, contenu: bytes, *, cle: str) -> str:
 
 
 def code_liaison(*, cle: str) -> dict:
-    """Code à usage unique pour lier un canal (Telegram) au compte connecté."""
+    """Code à usage unique pour lier un canal (Telegram ou Discord) au compte connecté."""
     return _appeler("POST", "/liaisons/code", 30, cle)
 
 

@@ -36,7 +36,7 @@ CREATE TABLE utilisateurs (
 );
 """
 
-# Liaisons à un canal (Telegram) : créées à la demande dans une base existante.
+# Liaisons à un canal (Telegram ou Discord) : créées à la demande dans une base existante.
 TABLES_LIAISON = """
 CREATE TABLE IF NOT EXISTS codes_liaison (
     code_sha256 TEXT PRIMARY KEY,

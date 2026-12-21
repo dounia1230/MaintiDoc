@@ -1,4 +1,4 @@
-"""Liaison d'un compte à un canal (Telegram) par code à usage unique, côté serveur."""
+"""Liaison d'un compte à un canal (Telegram ou Discord) par code à usage unique, côté serveur."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -108,3 +108,31 @@ def test_client_api_liaison_de_bout_en_bout(cles, monkeypatch):
     assert api_client.moi(cle=lien["cle"])["identifiant"] == "chef.casa"
     with pytest.raises(api_client.ErreurAPI, match="Code de liaison invalide"):
         api_client.lier_compte(code, "telegram")
+
+
+def test_liaison_discord_cree_une_cle_du_canal_discord(cles):
+    code, _ = liaisons.creer_code("tech.casa", maintenant=T0)
+    cle, compte = liaisons.utiliser_code(code, "discord", maintenant=T0)
+    assert compte["identifiant"] == "tech.casa"
+    assert comptes.compte_par_cle(cle) == compte
+    with comptes.ouvrir() as conn:
+        canaux = [ligne[0] for ligne in conn.execute("SELECT canal FROM cles_liaison")]
+    assert canaux == ["discord"]
+
+
+def test_canal_inconnu_refuse(cles):
+    code, _ = liaisons.creer_code("tech.casa", maintenant=T0)
+    with pytest.raises(ValueError, match="Canal inconnu"):
+        liaisons.utiliser_code(code, "slack", maintenant=T0)
+
+
+def test_api_lie_un_compte_discord_et_refuse_un_canal_inconnu(cles, client):
+    entete = {"Authorization": f"Bearer {cles['tech.casa']}"}
+    code = client.post("/liaisons/code", headers=entete).json()["code"]
+    assert (
+        client.post("/liaisons", json={"code": code, "canal": "slack"}).status_code
+        == 422
+    )
+    lien = client.post("/liaisons", json={"code": code, "canal": "discord"})
+    assert lien.status_code == 201
+    assert lien.json()["compte"]["identifiant"] == "tech.casa"

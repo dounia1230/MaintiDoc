@@ -1,0 +1,82 @@
+"""Service commun des bots de messagerie : canal, textes et longueur propres à chacun."""
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from maintidoc.api import client as api_client
+from maintidoc.bot import service as bot_service
+from maintidoc.bot import telegram
+from maintidoc.bot.service import Liaisons, ServiceBot, Textes
+from maintidoc.security.limites import LimiteDebit
+
+COMPTE = {"identifiant": "tech.casa", "role": "technicien", "sites": ["CASA"]}
+TEXTES = Textes(
+    aide="Aide du canal",
+    non_lie="Liez votre compte avec /start CODE",
+    liaison_perdue="Liaison perdue",
+    sans_photo="Envoyez une photo",
+    photo_recue="Photo reçue, posez votre question",
+)
+
+
+@pytest.fixture
+def service(tmp_path):
+    appels = []
+    api = SimpleNamespace(
+        ErreurAPI=api_client.ErreurAPI,
+        lier_compte=lambda code, canal: (
+            appels.append(canal) or {"cle": "cle-dc", "compte": COMPTE}
+        ),
+        poser_question=lambda question, photo="", *, cle: {"reponse": "x" * 3000},
+        importer_photo=lambda nom, contenu, *, cle: "photo.jpg",
+    )
+    bot = ServiceBot(
+        Liaisons(tmp_path / "discord.sqlite"),
+        api=api,
+        limite=LimiteDebit(100, 60),
+        canal="discord",
+        textes=TEXTES,
+        longueur_max=2500,
+    )
+    bot.appels = appels
+    return bot
+
+
+def test_service_discord_lie_sur_le_canal_discord(service):
+    texte = asyncio.run(service.demarrer(7, "ABCD2345"))
+    assert service.appels == ["discord"]
+    assert texte.startswith("Compte lié : tech.casa (technicien, CASA).")
+    assert "Aide du canal" in texte
+    assert service.liaisons.cle(7) == "cle-dc"
+
+
+def test_textes_du_canal_utilises(service):
+    assert asyncio.run(service.demander(7, "Comment nettoyer ?")) == TEXTES.non_lie
+    asyncio.run(service.demarrer(7, "ABCD2345"))
+    photo = asyncio.run(service.recevoir_photo(7, "p.jpg", b"img", ""))
+    assert photo == TEXTES.photo_recue
+
+
+def test_longueur_max_du_canal(service):
+    asyncio.run(service.demarrer(7, "ABCD2345"))
+    reponse = asyncio.run(service.demander(7, "question"))
+    assert len(reponse) == 2500 and reponse.endswith("…")
+
+
+def test_liaisons_utilisateurs_distincts(tmp_path):
+    liaisons = Liaisons(tmp_path / "l.sqlite")
+    liaisons.enregistrer(1, "a", "tech.casa")
+    liaisons.enregistrer(2, "b", "chef.casa")
+    liaisons.oublier(1)
+    assert (liaisons.cle(1), liaisons.cle(2)) == (None, "b")
+
+
+def test_telegram_garde_ses_textes_et_son_canal():
+    assert issubclass(telegram.ServiceBot, ServiceBot)
+    assert telegram.ServiceBot(Liaisons(Path("inutilise"))).canal == "telegram"
+    assert telegram.TEXTES_TELEGRAM.non_lie == telegram.NON_LIE
+    assert "Telegram" in telegram.NON_LIE
+    assert bot_service.LONGUEUR_MAX == telegram.LONGUEUR_MAX == 4000

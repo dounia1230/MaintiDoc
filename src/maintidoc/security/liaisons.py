@@ -1,4 +1,4 @@
-"""Liaison d'un compte à un canal de messagerie (Telegram) par code à usage unique.
+"""Liaison d'un compte à un canal de messagerie (Telegram ou Discord) par code à usage unique.
 
 Un utilisateur connecté obtient un code de 8 caractères, valable 10 minutes. Le bot le
 présente à l'API, qui le consomme et émet une clé propre à ce canal, rattachée au même
@@ -16,7 +16,7 @@ from maintidoc.security import comptes
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 LONGUEUR_CODE = 8
 DUREE_CODE = timedelta(minutes=10)
-CANAUX = ("telegram",)
+CANAUX = ("telegram", "discord")
 CODE_INVALIDE = "Code de liaison invalide ou expiré."
 
 

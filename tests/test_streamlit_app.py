@@ -564,7 +564,7 @@ def test_code_de_liaison_telegram_affiche_a_la_demande(interface):
     app, simule = interface
     connecter(app, "cle-tech")
     assert simule.codes == []  # aucun code sans demande explicite
-    app.button(key="lier_telegram").click().run()
+    app.button(key="lier_messagerie").click().run()
     assert not app.exception
     assert simule.codes == ["cle-tech"]
     assert app.sidebar.code[0].value == "/start ABCD2345"

@@ -162,7 +162,7 @@ class Message(BaseModel):
 
 class DemandeLiaison(BaseModel):
     code: Annotated[str, StringConstraints(strip_whitespace=True, max_length=32)]
-    canal: Literal["telegram"] = "telegram"
+    canal: Literal["telegram", "discord"] = "telegram"
 
 
 class CodeLiaison(BaseModel):

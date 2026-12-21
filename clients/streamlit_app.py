@@ -135,7 +135,7 @@ def barre_compte():
         return
     sites = ", ".join(compte["sites"])
     st.caption(f"Connecté : {compte['identifiant']} ({compte['role']}, {sites})")
-    if st.button("Lier mon compte Telegram", key="lier_telegram"):
+    if st.button("Lier une messagerie (Discord ou Telegram)", key="lier_messagerie"):
         try:
             st.session_state["code_liaison"] = api.code_liaison(
                 cle=st.session_state["cle"]
@@ -146,7 +146,7 @@ def barre_compte():
     if code:
         st.code(f"/start {code['code']}", language=None)
         st.caption(
-            f"Envoyez ce message au bot MAINTiDOC. Code à usage unique. "
+            f"Envoyez ce message au bot MAINTiDOC (Discord ou Telegram). Code à usage unique. "
             f"Expire à {heure_locale(code['expire_le'])}."
         )
     if st.button("Se déconnecter", key="deconnexion"):
