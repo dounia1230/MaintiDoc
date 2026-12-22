@@ -25,8 +25,9 @@ def test_un_seul_specialiste_puis_retour(monkeypatch, categorie):
             appels.append(etat["messages"][0][1])
             return {"messages": [AIMessage(content="Réponse du spécialiste")]}
 
-    async def documentaire(photo_reference, identifiant):
+    async def documentaire(photo_reference, identifiant, question_originale):
         assert (photo_reference, identifiant) == ("photo_test", "tech.casa")
+        assert question_originale == "Question complète"
         return AgentSimule()
 
     monkeypatch.setattr(nodes, "modele", RouteurSimule)

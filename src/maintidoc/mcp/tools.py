@@ -34,7 +34,7 @@ async def rag_multimodal(
     """Dépanner un appareil à partir des manuels et d'une éventuelle photo dans data/images.
 
     Transmettre la question complète et la référence exacte de la photo si elle est fournie.
-    Renvoie une réponse en français accompagnée des sources (manuel, page, figure).
+    Renvoie une réponse dans la langue de la question, accompagnée des sources.
     droits vient de l'identité vérifiée par le serveur, jamais de l'appelant.
     """
     async with verrou_index:

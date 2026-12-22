@@ -906,6 +906,21 @@ def test_sans_passage_clarification_au_lieu_d_une_reponse_inventee(bases, monkey
     }
 
 
+def test_sans_passage_repond_en_anglais_a_une_question_en_anglais(bases, monkeypatch):
+    _, _, etat, _ = bases
+    etat["version"] = "ancienne"
+    monkeypatch.setattr(rag, "modele", lambda: None)
+    contenus = []
+    monkeypatch.setattr(rag, "create_agent", agent_qui_note(contenus))
+    resultat = asyncio.run(
+        rag.repondre_documentation("What is the tightening torque?", droits=TECHNICIEN)
+    )
+    assert "en anglais pour une question en anglais" in contenus[0]
+    assert resultat["sources"] == []
+    assert resultat["reponse"].startswith("I found no relevant passage")
+    assert resultat["clarification"].startswith("What is the exact model")
+
+
 def test_reserves_du_modele_separees_de_la_reponse(bases, monkeypatch):
     textes, _, etat, _ = bases
     etat["version"] = "ancienne"

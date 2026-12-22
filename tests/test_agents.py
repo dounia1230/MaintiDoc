@@ -33,12 +33,16 @@ def test_photo_transmise_sans_etre_inventee(monkeypatch, secret, photo):
     )
 
     async def executer():
-        agent = await nodes.creer_agent_documentaire(photo, "tech.casa")
-        assert set(agent.tools[0].args) == {"question"}
-        return await agent.tools[0].ainvoke({"question": "Que signifie E02 ?"})
+        agent = await nodes.creer_agent_documentaire(
+            photo, "tech.casa", "What does error E02 mean?"
+        )
+        assert not agent.tools[0].args
+        return await agent.tools[0].ainvoke({})
 
     assert asyncio.run(executer()) == "Réponse sourcée"
-    assert arguments == [{"question": "Que signifie E02 ?", "photo_reference": photo}]
+    assert arguments == [
+        {"question": "What does error E02 mean?", "photo_reference": photo}
+    ]
     # Le serveur documentaire relit les droits du compte signé, pas ceux du client.
     entete = configurations[0]["documentation"]["headers"]["Authorization"]
     charge = jetons.verifier(entete.removeprefix("Bearer "), "identite")

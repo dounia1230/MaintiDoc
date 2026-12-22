@@ -30,6 +30,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from maintidoc.api.schemas import ReponseDocumentaire
+from maintidoc.langue import langue_du_texte
 from maintidoc.models.qwen_vl import (
     PIXELS_MAX,
     charger_processeur,
@@ -53,29 +54,7 @@ COLONNES = (
     ("clarification_correcte", "Clarification correcte (introuvable)"),
     ("refus_a_tort", "Refus à tort"),
 )
-# Mots-outils fréquents et propres à chaque langue ; « a », « on » et « en » sont exclus,
-# car ils existent dans les deux.
-MOTS = {
-    "fr": frozenset(
-        "le la les des du de un une et est sont pour dans sur avec pas que qui vous "
-        "votre vos ce cette ces il elle au aux ne se ou par plus à où être été".split()
-    ),
-    "en": frozenset(
-        "the an and is are for in with not that which you your this these it to of be "
-        "or by can from at do does was were will should".split()
-    ),
-}
 CLOTURE = re.compile(r"^```(?:json)?\s*\n(.*)\n```$", re.DOTALL)
-
-
-def langue_du_texte(texte: str) -> str | None:
-    """fr ou en selon les mots-outils ; None si rien ne départage."""
-    mots = re.findall(r"[a-zàâäçéèêëîïôöùûüÿœ]+", texte.lower())
-    fr = sum(mot in MOTS["fr"] for mot in mots)
-    en = sum(mot in MOTS["en"] for mot in mots)
-    if fr == en:
-        return None
-    return "fr" if fr > en else "en"
 
 
 def analyser_reponse(texte: str) -> ReponseDocumentaire | None:

@@ -220,6 +220,21 @@ def test_analyse_propose_un_brouillon(faux):
     assert "Epson ET-2850" in sortie["reponse"].splitlines()[-1]
 
 
+def test_consultation_en_anglais(faux):
+    faux(
+        analyse(synthese="A similar jam was recorded in May.", ticket_necessaire=False)
+    )
+    etat = {
+        **etat_consulte(),
+        "question": "What is the maintenance history for IMP-CASA-01?",
+    }
+    resultat = run(maintenance.analyser_demande(etat))
+    assert "Recent maintenance:" in resultat["reponse"]
+    assert "A similar jam was recorded in May." in resultat["reponse"]
+    assert "For troubleshooting instructions" in resultat["reponse"]
+    assert not resultat.get("brouillon")
+
+
 def test_faits_deterministes_cinq_dernieres_interventions():
     faits = maintenance.rendre_faits({"historique": HISTORIQUE, "tickets": TICKETS})
     assert "IMP-CASA-01" in faits and "Epson ET-2850" in faits

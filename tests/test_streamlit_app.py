@@ -12,10 +12,9 @@ from streamlit.testing.v1 import AppTest
 from maintidoc.api import client as api_client
 
 APP = Path(__file__).resolve().parents[1] / "clients" / "streamlit_app.py"
-REPONSE = (
-    "Voir manuel.pdf, page 2.\n\nSources consultées :\n"
-    "- manuel.pdf, page 2, figure : processed/figures/voyant.png"
-)
+TEXTE_REPONSE = "Voir manuel.pdf, page 2."
+SOURCES = "- manuel.pdf, page 2, figure : processed/figures/voyant.png"
+REPONSE = f"{TEXTE_REPONSE}\n\nSources consultées :\n{SOURCES}"
 LEGENDE = "manuel.pdf, page 2 — figure : processed/figures/voyant.png"
 PARCOURS = ["Orchestrateur", "Agent documentaire", "Orchestrateur", "END"]
 HORS_LIGNE = (
@@ -237,7 +236,12 @@ def test_question_texte_affiche_une_figure_du_manuel(interface):
     assert simule.questions == ["Que signifie E02 ?"]
     assert simule.cles == ["cle-chef"]
     assert not app.chat_message[0].image
-    assert app.chat_message[-1].markdown[0].value == REPONSE
+    reponse = app.chat_message[-1]
+    assert reponse.markdown[0].value == TEXTE_REPONSE
+    sources = reponse.expander[0]
+    assert sources.label == "Sources consultées"
+    assert not sources.proto.expanded
+    assert sources.markdown[0].value == SOURCES
     assert app.session_state.messages[-1]["figures"][0]["legende"] == LEGENDE
     assert len(app.chat_message[-1].image) == 1
     assert app.chat_message[-1].caption[0].value == (
@@ -264,7 +268,7 @@ def test_erreur_visible_et_nouvelle_question_possible(interface):
     app.chat_input[0].set_value("Réessayer").run()
     assert not app.exception
     assert len(simule.questions) == 2
-    assert app.chat_message[-1].markdown[0].value == REPONSE
+    assert app.chat_message[-1].markdown[0].value == TEXTE_REPONSE
 
 
 def test_api_injoignable_affichee_sans_exception(interface):

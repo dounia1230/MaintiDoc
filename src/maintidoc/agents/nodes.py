@@ -6,6 +6,7 @@ from langchain.tools import tool
 from maintidoc.agents.garantie import consulter_garantie
 from maintidoc.agents.maintenance import equipements_cites
 from maintidoc.agents.state import Etat, Routage
+from maintidoc.langue import CONSIGNE_LANGUE, langue_du_texte
 from maintidoc.mcp import client
 from maintidoc.models.vlm import modele
 
@@ -20,8 +21,9 @@ def creer_agent_garantie():
         model=modele(),
         tools=[consulter_garantie],
         system_prompt=(
-            "Tu es l'agent garantie du SAV. Réponds en français. "
-            "Si le numéro de série manque, demande-le sans inventer de numéro. "
+            "Tu es l'agent garantie du SAV. "
+            + CONSIGNE_LANGUE
+            + "Si le numéro de série manque, demande-le sans inventer de numéro. "
             "Sinon, appelle obligatoirement consulter_garantie et utilise exclusivement son résultat. "
             "Donne le statut, les dates et la date de vérification. "
             "Un numéro introuvable ne signifie pas que la garantie a expiré."
@@ -29,17 +31,19 @@ def creer_agent_garantie():
     )
 
 
-async def creer_agent_documentaire(photo_reference: str, identifiant: str):
+async def creer_agent_documentaire(
+    photo_reference: str, identifiant: str, question_originale: str
+):
     # L'identité signée permet au serveur de filtrer les documents selon les droits.
     outil_distant = await client.outil_distant("rag_multimodal", identifiant)
 
     @tool(return_direct=True)
-    async def rag_multimodal(question: str):
+    async def rag_multimodal():
         """Rechercher dans les manuels et analyser la photo fournie, s'il y en a une."""
         # La photo vient de l'utilisateur : le LLM ne choisit jamais sa référence.
         return await outil_distant.ainvoke(
             {
-                "question": question,
+                "question": question_originale,
                 "photo_reference": photo_reference,
             }
         )
@@ -48,10 +52,11 @@ async def creer_agent_documentaire(photo_reference: str, identifiant: str):
         model=modele(),
         tools=[rag_multimodal],
         system_prompt=(
-            "Tu es l'agent documentaire du SAV. Appelle obligatoirement rag_multimodal avec "
-            "la question complète. L'outil reçoit déjà la bonne référence photo si elle existe. "
+            "Tu es l'agent documentaire du SAV. Appelle obligatoirement rag_multimodal. "
+            "L'outil reçoit déjà la question originale et la référence photo si elle existe. "
             "La réponse de l'outil sera transmise directement avec ses sources. "
-            "N'ajoute aucune connaissance technique personnelle. Si l'outil échoue, indique l'échec."
+            "N'ajoute aucune connaissance technique personnelle. Si l'outil échoue, indique l'échec. "
+            + CONSIGNE_LANGUE
         ),
     )
 
@@ -100,10 +105,16 @@ async def agent_documentaire(etat: Etat):
     utilisateur = etat.get("utilisateur")
     if not utilisateur:
         # Sans compte, impossible de savoir quels documents la personne peut lire.
-        return {"reponse": COMPTE_REQUIS}
+        return {
+            "reponse": (
+                "Document search requires an account. Sign in to the app or use --compte in the CLI."
+                if langue_du_texte(etat["question"], question=True) == "en"
+                else COMPTE_REQUIS
+            )
+        }
     # Le serveur MCP n'est nécessaire que pour la branche documentaire.
     agent = await creer_agent_documentaire(
-        etat.get("photo_reference", ""), utilisateur["identifiant"]
+        etat.get("photo_reference", ""), utilisateur["identifiant"], etat["question"]
     )
     question = etat["question"]
     if etat.get("photo_reference"):

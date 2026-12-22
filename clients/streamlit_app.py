@@ -9,6 +9,7 @@ from PIL import Image
 
 from maintidoc.api import client as api
 from maintidoc.config import LONGUEUR_MAX_QUESTION
+from maintidoc.retrieval.figures import PIED_SOURCES
 from maintidoc.security.roles import peut_modifier_corpus
 
 SANS_COMPTE = (
@@ -97,8 +98,14 @@ def afficher_message(message):
             with st.expander("Détails de l'erreur"):
                 st.code(message["erreur"], language=None)
         else:
-            # Les références fichier/page/figure sont conservées telles quelles.
-            st.markdown(message["content"])
+            texte = message["content"]
+            if message["role"] == "assistant" and PIED_SOURCES in texte:
+                reponse, _, sources = texte.rpartition(PIED_SOURCES)
+                st.markdown(reponse)
+                with st.expander("Sources consultées", expanded=False):
+                    st.markdown(sources)
+            else:
+                st.markdown(texte)
         if message.get("photo"):
             st.caption(f"Photo jointe : {message['photo']}")
         for figure in message.get("figures", []):
