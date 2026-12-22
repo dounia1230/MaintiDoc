@@ -98,6 +98,27 @@ def test_figure_marquee_citee_seulement_si_le_texte_cite_sa_page(
     assert figure["citee"] is citee
 
 
+def test_page_citee_par_le_nom_du_modele_plutot_que_le_fichier(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    dossier = tmp_path / "processed" / "figures"
+    dossier.mkdir(parents=True)
+    (dossier / "remplissage.png").write_bytes(image_png())
+    (dossier / "autre.png").write_bytes(image_png())
+    # Réponse observée : le modèle cite « EPSON ET-2830, page 136 », pas le fichier.
+    reponse = (
+        "Ouvrez le capot des réservoirs [EPSON ET-2830, page 136].\n\n"
+        "Sources consultées :\n"
+        "- epson-et2830-guide-utilisation-eu.pdf, page 136, figure : "
+        "processed/figures/remplissage.png\n"
+        "- epson-et4950-guide-utilisateur.pdf, page 198, figure : "
+        "processed/figures/autre.png\n"
+    )
+    figures = figures_reponse(reponse)
+    assert [(f["legende"].split(" — ")[0], f["citee"]) for f in figures] == [
+        ("epson-et2830-guide-utilisation-eu.pdf, page 136", True)
+    ]
+
+
 def test_apercu_des_pages_citees_conserve_les_dessins_vectoriels(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA", tmp_path)
     dossier = tmp_path / "documents"

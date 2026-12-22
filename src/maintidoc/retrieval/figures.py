@@ -37,6 +37,21 @@ def reserves_reponse(reponse: str) -> dict:
     return reserves
 
 
+def sans_tiret_de_modele(texte: str) -> str:
+    """Minuscules, « ET-2830 » ou « ET 2830 » écrits « et2830 » (et « page136 »)."""
+    return re.sub(r"(?<=[a-z])[-_ ](?=\d)", "", texte.lower())
+
+
+def cite_par_modele(source: str, page: str, texte: str) -> bool:
+    """La réponse cite la page avec le modèle tiré du fichier (« ET-2830, page 136 »)."""
+    normalise = sans_tiret_de_modele(texte)
+    modeles = re.findall(r"[a-z]+\d+[a-z0-9]*", sans_tiret_de_modele(source))
+    return any(
+        re.search(rf"\b{modele}\b[^\n\]]{{0,40}}?\bpages?\s*{page}\b", normalise)
+        for modele in modeles
+    )
+
+
 def figures_reponse(reponse):
     # Ce pied de réponse est ajouté par MCP, après la génération du texte.
     texte, separateur, references = reponse.rpartition(PIED_SOURCES)
@@ -57,6 +72,7 @@ def figures_reponse(reponse):
         (source, page)
         for source, page in pages
         if re.search(re.escape(source) + r"[`*\s]*,\s*page\s+" + page + r"\b", texte)
+        or cite_par_modele(source, page, texte)
         or (
             source_unique
             and re.search(r"\bpages?\s+" + page + r"\b", texte, flags=re.IGNORECASE)
