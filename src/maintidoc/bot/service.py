@@ -135,6 +135,7 @@ class ServiceBot:
         api=api_client,
         limite: LimiteDebit | None = None,
         longueur_max: int = LONGUEUR_MAX,
+        avec_figures: bool = False,
     ):
         self.liaisons = liaisons
         self.api = api
@@ -146,6 +147,10 @@ class ServiceBot:
         self.brouillons: dict[int, dict] = {}
         # Photo reçue sans légende : le prochain message libre porte sur elle.
         self.question_attendue: set[int] = set()
+        # Illustrations des pages citées par la dernière réponse, que le canal envoie
+        # après le texte (prendre_figures) ; seulement pour un canal qui les affiche.
+        self.avec_figures = avec_figures
+        self.figures: dict[int, list[dict]] = {}
 
     def _couper(self, texte: str) -> str:
         return couper(texte, self.longueur_max)
@@ -200,7 +205,16 @@ class ServiceBot:
             f"{', '.join(compte['sites'])}).\n\n{aide}"
         )
 
+    def prendre_figures(self, utilisateur: int) -> list[dict]:
+        """Illustrations de la dernière réponse, remises une seule fois."""
+        return self.figures.pop(utilisateur, [])
+
     def _resultat_question(self, utilisateur: int, resultat: dict) -> str:
+        if self.avec_figures:
+            # Une figure d'une page seulement consultée n'illustre pas la réponse.
+            self.figures[utilisateur] = [
+                figure for figure in resultat.get("figures", []) if figure.get("citee")
+            ]
         brouillon = resultat.get("brouillon")
         if resultat.get("statut") == "approbation_requise" and brouillon:
             self.brouillons[utilisateur] = {

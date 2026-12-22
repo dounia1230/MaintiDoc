@@ -68,6 +68,7 @@ def _decoder_figures(corps: dict) -> dict:
         {
             "legende": figure["legende"],
             "contenu": base64.b64decode(figure["contenu_base64"]),
+            "citee": figure.get("citee", False),
         }
         for figure in corps.get("figures", [])
     ]

@@ -61,6 +61,8 @@ class TicketsOuverts(BaseModel):
 class Figure(BaseModel):
     legende: str
     contenu_base64: str
+    # Vrai pour une figure d'une page citée dans la réponse (envoyée par les bots).
+    citee: bool = False
 
 
 class ReponseDocumentaire(BaseModel):

@@ -91,6 +91,9 @@ def figures_reponse(reponse):
                 # Garder les pixels dans l'historique, même après une réindexation.
                 "contenu": chemin.read_bytes(),
                 "legende": f"{source}, page {page} — figure : {reference}",
+                # Illustration d'une page citée dans le texte, et non d'une page
+                # seulement consultée : les bots n'envoient que celles-ci.
+                "citee": (source, page) in citees,
             }
         )
         if len(figures) == 2:
@@ -119,7 +122,12 @@ def figures_reponse(reponse):
             continue  # Une source indisponible n'empêche pas de lire la réponse.
         deja_vues.add(cle)
         figures.append(
-            {"contenu": contenu, "legende": f"{source}, page {page} — aperçu du manuel"}
+            {
+                "contenu": contenu,
+                "legende": f"{source}, page {page} — aperçu du manuel",
+                # Une page entière n'est pas une illustration.
+                "citee": False,
+            }
         )
         if len(figures) == 2:
             break

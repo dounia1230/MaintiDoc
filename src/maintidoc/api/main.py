@@ -237,6 +237,7 @@ def reponse_api(resultat: dict) -> dict:
         {
             "legende": figure["legende"],
             "contenu_base64": base64.b64encode(figure["contenu"]).decode(),
+            "citee": figure["citee"],
         }
         for figure in figures_reponse(resultat["reponse"])
     ]

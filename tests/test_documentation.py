@@ -827,6 +827,9 @@ def pages_garniture(textes, etat):
 def test_sans_reglage_ni_rrf_ni_reranker(bases, monkeypatch):
     textes, _, etat, _ = bases
     pages_garniture(textes, etat)
+    # Réglages par défaut, quel que soit le .env local.
+    monkeypatch.setattr(config, "RECHERCHE_RRF", False)
+    monkeypatch.setattr(config, "RECHERCHE_RERANKER", False)
 
     def interdit(*args):
         raise AssertionError("reranker appelé sans réglage")
@@ -857,6 +860,7 @@ def test_rrf_seule_fusionne_lexical_et_semantique(bases, monkeypatch):
     textes, _, etat, _ = bases
     pages_garniture(textes, etat)
     monkeypatch.setattr(config, "RECHERCHE_RRF", True)
+    monkeypatch.setattr(config, "RECHERCHE_RERANKER", False)
     page_40 = next(d for d in textes.documents() if d.metadata["page"] == 40)
     nombres = []
 

@@ -371,3 +371,95 @@ def test_demarrage_publie_les_commandes_partout(service, monkeypatch):
     monkeypatch.setattr(client.arbre, "sync", publier)
     asyncio.run(client.setup_hook())
     assert publications == [{}]
+
+
+FIGURE = {
+    "legende": "manuel.pdf, page 4 — figure : processed/figures/tete.png",
+    "contenu": b"\x89PNG-tete",
+    "citee": True,
+}
+
+
+def avec_figure(service, figures=(FIGURE,)):
+    service.avec_figures = True
+    service.api.poser_question = lambda question, photo="", *, cle: {
+        "reponse": REPONSE,
+        "figures": list(figures),
+    }
+
+
+def test_message_figures_legende_courte_et_fichiers():
+    texte, fichiers = discord_bot.message_figures([FIGURE])
+    assert texte == "Illustration du manuel :\n1. manuel.pdf, page 4"
+    (fichier,) = fichiers
+    assert fichier.filename == "figure_1.png"
+    assert fichier.description == "manuel.pdf, page 4"
+    assert fichier.fp.read() == b"\x89PNG-tete"
+
+
+def test_ask_envoie_la_figure_citee_apres_le_texte(arbre, service):
+    avec_figure(service)
+    inter = interaction(serveur=False)
+    asyncio.run(commande(arbre, "ask").callback(inter, question="Tête ?"))
+    envois = [note for note in inter.notes if note[0] == "send"]
+    assert [contenu for _, contenu, _ in envois] == [
+        REPONSE,
+        "Illustration du manuel :\n1. manuel.pdf, page 4",
+    ]
+    (fichier,) = envois[1][2]["files"]
+    assert fichier.filename == "figure_1.png"
+    assert service.prendre_figures(ALICE) == []
+
+
+def test_ask_sans_figure_citee_n_envoie_que_le_texte(arbre, service):
+    avec_figure(service, figures=[{**FIGURE, "citee": False}])
+    inter = interaction(serveur=False)
+    asyncio.run(commande(arbre, "ask").callback(inter, question="Tête ?"))
+    assert [note for note in inter.notes if note[0] == "send"] == [
+        ("send", REPONSE, {"ephemeral": False})
+    ]
+
+
+class FauxSalon:
+    def __init__(self):
+        self.envois = []
+
+    def typing(self):
+        class Saisie:
+            async def __aenter__(self):
+                return None
+
+            async def __aexit__(self, *erreur):
+                return False
+
+        return Saisie()
+
+    async def send(self, contenu, **options):
+        self.envois.append((contenu, options))
+
+
+def test_message_prive_envoie_la_figure_citee_apres_le_texte(service):
+    avec_figure(service)
+    client = discord_bot.ClientMaintidoc(service)
+    salon = FauxSalon()
+    prive = message("Comment nettoyer la tête ?")
+    prive.channel = salon
+    asyncio.run(client.on_message(prive))
+    assert [contenu for contenu, _ in salon.envois] == [
+        REPONSE,
+        "Illustration du manuel :\n1. manuel.pdf, page 4",
+    ]
+    assert len(salon.envois[1][1]["files"]) == 1
+
+
+def test_main_active_les_figures(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DISCORD_BOT_TOKEN", "jeton")
+    services = []
+    monkeypatch.setattr(
+        discord_bot.ClientMaintidoc,
+        "run",
+        lambda client, jeton: services.append(client.service),
+    )
+    discord_bot.main()
+    assert services[0].avec_figures is True

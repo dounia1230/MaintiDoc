@@ -79,6 +79,25 @@ def test_figures_citees_et_pixels_conserves_sans_chemin_externe(tmp_path, monkey
     assert figures_reponse("Aucune source") == []
 
 
+@pytest.mark.parametrize(
+    "texte, citee", [("Voir manuel.pdf, page 4.", True), ("Réponse.", False)]
+)
+def test_figure_marquee_citee_seulement_si_le_texte_cite_sa_page(
+    tmp_path, monkeypatch, texte, citee
+):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    dossier = tmp_path / "processed" / "figures"
+    dossier.mkdir(parents=True)
+    (dossier / "voyant.png").write_bytes(image_png())
+    reponse = (
+        f"{texte}\n\nSources consultées :\n"
+        "- manuel.pdf, page 4, figure : processed/figures/voyant.png\n"
+    )
+    # Sans citation, la figure reste proposée (Streamlit), mais non marquée citée.
+    (figure,) = figures_reponse(reponse)
+    assert figure["citee"] is citee
+
+
 def test_apercu_des_pages_citees_conserve_les_dessins_vectoriels(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA", tmp_path)
     dossier = tmp_path / "documents"
@@ -95,6 +114,8 @@ def test_apercu_des_pages_citees_conserve_les_dessins_vectoriels(tmp_path, monke
     apercus = figures_reponse(reponse)
     assert len(apercus) == 2
     assert apercus[0]["legende"] == "manuel.pdf, page 1 — aperçu du manuel"
+    # Un aperçu de page entière n'est pas une illustration citée.
+    assert not any(apercu["citee"] for apercu in apercus)
     with Image.open(BytesIO(apercus[0]["contenu"])) as image:
         assert image.getpixel((image.width // 2, image.height // 2)) == (255, 0, 0)
     (tmp_path / "prive.pdf").write_bytes((dossier / "manuel.pdf").read_bytes())

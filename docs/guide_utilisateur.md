@@ -62,6 +62,7 @@ Le brouillon expire au bout de 15 minutes. Aucun ticket n'est créé sans votre 
 - Le bot s'utilise seulement en message privé : ajoutez l'application à votre compte (lien donné par l'administrateur, « Ajouter à mes applications »), puis ouvrez un message privé avec lui.
 - Prenez ou choisissez une photo de l'appareil et envoyez-la, avec votre question en légende. Sans légende, le bot vous demande la question : votre message suivant porte sur cette photo. Un texte simple est une question sur la documentation. Les commandes ci-dessous fonctionnent aussi, en commande slash ou tapées en texte.
 - Les longues réponses arrivent en plusieurs messages.
+- Quand la réponse cite une page du manuel qui contient une figure, le bot envoie ensuite cette illustration (deux au plus), avec le manuel et la page. Sans page illustrée citée, il n'envoie que le texte.
 
 ### Commandes
 

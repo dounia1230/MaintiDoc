@@ -518,7 +518,7 @@ uv run maintidoc-discord   # exige DISCORD_BOT_TOKEN dans .env, l'API et les deu
 2. Dans Streamlit, connectez-vous puis cliquez sur « Lier une messagerie (Discord ou Telegram) » ; envoyez au bot `/start CODE`. Le bot garde la clé du canal `discord` dans `data/securite/discord.sqlite` (ignoré par git).
 3. Ouvrez un message privé avec le bot. Envoyez une photo avec la question en légende (ou la photo, puis la question), ou un texte simple pour une question documentaire. Les commandes slash `/ask`, `/analyze` (option photo), `/history`, `/tickets`, `/create_ticket`, `/approve`, `/cancel` et `/help` ne fonctionnent qu'en message privé avec le bot, et peuvent aussi être tapées en texte.
 
-Aucune intention privilégiée n'est demandée ; les messages de serveur sont ignorés.
+Après une réponse, le bot envoie les figures des pages citées dans le texte (deux au plus), comme Streamlit ; les figures de pages seulement consultées et les aperçus de pages entières ne sont pas envoyés. Aucune intention privilégiée n'est demandée ; les messages de serveur sont ignorés.
 
 ### Bot Telegram
 

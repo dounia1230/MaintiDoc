@@ -120,7 +120,7 @@ Elle signe ensuite un jeton d'approbation (HMAC, 2 minutes) lié au contenu exac
 | Assertion d'identité HMAC (5 minutes) vers les serveurs MCP | `security/jetons.py`, `mcp/identite.py` |
 | Filtre Qdrant `metadata.droits_acces` appliqué par le serveur MCP | `retrieval/vector_store.py`, `mcp/server.py` |
 | Jeton d'approbation lié au contenu et au compte ; idempotence | `security/jetons.py`, `mcp/maintenance_outils.py` |
-| Liaison Discord ou Telegram par code à usage unique, clé propre au canal ; bot Discord installé sur le compte de l'utilisateur, en message privé seulement | `security/liaisons.py`, `bot/discord_bot.py` |
+| Liaison Discord ou Telegram par code à usage unique, clé propre au canal ; bot Discord installé sur le compte de l'utilisateur, en message privé seulement ; il envoie après le texte les figures marquées `citee` par l'API (page citée dans la réponse) | `security/liaisons.py`, `bot/discord_bot.py` |
 | Limites d'appels par compte (429), par adresse pour la liaison | `security/limites.py`, `api/main.py` |
 | Données non fiables délimitées (extraits, descriptions, historique), agent documentaire sans outil d'action | `retrieval/rag.py`, `agents/maintenance.py` |
 | Hôtes et origines autorisés (rebond DNS) sur l'API et les serveurs MCP | `api/main.py`, `mcp/ecoute.py` |

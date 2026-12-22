@@ -98,3 +98,43 @@ def test_ancienne_table_telegram_migree(tmp_path):
     liaisons.enregistrer(6, "cle-neuve", "chef.casa")
     liaisons.oublier(5)
     assert (liaisons.cle(5), liaisons.cle(6)) == (None, "cle-neuve")
+
+
+FIGURES = [
+    {"legende": "manuel.pdf, page 4 — figure : a.png", "contenu": b"a", "citee": True},
+    {"legende": "manuel.pdf, page 9 — figure : b.png", "contenu": b"b", "citee": False},
+]
+
+
+def service_figures(tmp_path, avec_figures):
+    api = SimpleNamespace(
+        ErreurAPI=api_client.ErreurAPI,
+        poser_question=lambda question, photo="", *, cle: {
+            "reponse": "Voir manuel.pdf, page 4.",
+            "figures": FIGURES,
+        },
+    )
+    bot = ServiceBot(
+        Liaisons(tmp_path / "discord.sqlite"),
+        api=api,
+        limite=LimiteDebit(100, 60),
+        canal="discord",
+        textes=TEXTES,
+        avec_figures=avec_figures,
+    )
+    bot.liaisons.enregistrer(7, "cle-dc", "tech.casa")
+    return bot
+
+
+def test_figures_des_pages_citees_remises_une_seule_fois(tmp_path):
+    bot = service_figures(tmp_path, avec_figures=True)
+    assert asyncio.run(bot.demander(7, "Voyant ?")) == "Voir manuel.pdf, page 4."
+    # Seule l'illustration d'une page citée dans la réponse est remise au canal.
+    assert bot.prendre_figures(7) == FIGURES[:1]
+    assert bot.prendre_figures(7) == []
+
+
+def test_sans_option_figures_rien_n_est_garde(tmp_path):
+    bot = service_figures(tmp_path, avec_figures=False)
+    asyncio.run(bot.demander(7, "Voyant ?"))
+    assert bot.prendre_figures(7) == []

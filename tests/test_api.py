@@ -81,6 +81,8 @@ def test_question_renvoie_reponse_parcours_sources_figures(api):
     )
     contenu = base64.b64decode(corps["figures"][0]["contenu_base64"])
     assert contenu.startswith(b"\x89PNG")
+    # La réponse cite la page 2 : la figure est une illustration citée.
+    assert corps["figures"][0]["citee"] is True
     assert api.appels == [("Que signifie E02 ?", "")]
 
 
@@ -301,12 +303,17 @@ def test_client_approuve_et_decode_les_figures(monkeypatch):
         "statut": "terminee",
         "reponse": "Ticket T-0004 créé.",
         "figures": [
-            {"legende": "figure", "contenu_base64": base64.b64encode(png).decode()}
+            {
+                "legende": "figure",
+                "contenu_base64": base64.b64encode(png).decode(),
+                "citee": True,
+            }
         ],
     }
     requetes = client_simule(monkeypatch, lambda r: httpx.Response(200, json=corps))
     resultat = api_client.approuver("c1", "approuver", "e" * 64, cle="cle-abc")
     assert resultat["figures"][0]["contenu"] == png
+    assert resultat["figures"][0]["citee"] is True
     requete = requetes[0]
     assert requete.method == "POST"
     assert requete.url.path == "/conversations/c1/approbation"

@@ -13,6 +13,7 @@ contre une clé propre à Discord, gardée dans data/securite/discord.sqlite (ig
 git). Lancement : uv run maintidoc-discord avec DISCORD_BOT_TOKEN dans .env.
 """
 
+import io
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -120,8 +121,35 @@ async def executer(
     return await action() if action else service.textes.aide
 
 
-async def repondre(interaction, produire: Callable[[], Awaitable[str]]) -> None:
-    """Accusé immédiat, puis la réponse en un ou plusieurs messages (éphémères en serveur)."""
+def message_figures(figures: list[dict]) -> tuple[str, list[discord.File]]:
+    """Message des illustrations : légende courte (manuel, page) et images jointes."""
+    legendes = [figure["legende"].split(" — ")[0] for figure in figures]
+    titre = (
+        "Illustration du manuel :" if len(figures) == 1 else "Illustrations du manuel :"
+    )
+    texte = "\n".join(
+        [titre] + [f"{numero}. {legende}" for numero, legende in enumerate(legendes, 1)]
+    )
+    fichiers = [
+        discord.File(
+            io.BytesIO(figure["contenu"]),
+            filename=f"figure_{numero}.png",
+            description=legende,
+        )
+        for numero, (figure, legende) in enumerate(zip(figures, legendes), 1)
+    ]
+    return texte, fichiers
+
+
+async def repondre(
+    interaction,
+    produire: Callable[[], Awaitable[str]],
+    joindre: Callable[[], list[dict]] | None = None,
+) -> None:
+    """Accusé immédiat, puis la réponse en un ou plusieurs messages (éphémères en serveur).
+
+    joindre donne les illustrations des pages citées, envoyées après le texte.
+    """
     prive = interaction.guild is not None
     await interaction.response.defer(ephemeral=prive, thinking=True)
     try:
@@ -132,6 +160,10 @@ async def repondre(interaction, produire: Callable[[], Awaitable[str]]) -> None:
         texte = ERREUR
     for morceau in decouper(texte):
         await interaction.followup.send(morceau, ephemeral=prive)
+    figures = joindre() if joindre else []
+    if figures and texte != ERREUR:
+        legendes, fichiers = message_figures(figures)
+        await interaction.followup.send(legendes, files=fichiers, ephemeral=prive)
 
 
 async def traiter_message(service: ServiceBot, message) -> list[str]:
@@ -172,9 +204,14 @@ def creer_arbre(
         allowed_installs=app_commands.AppInstallationType(guild=False, user=True),
     )
 
+    def figures(interaction: discord.Interaction):
+        return lambda: service.prendre_figures(interaction.user.id)
+
     def lancer(interaction: discord.Interaction, nom: str, argument: str = ""):
         return repondre(
-            interaction, lambda: executer(service, interaction.user.id, nom, argument)
+            interaction,
+            lambda: executer(service, interaction.user.id, nom, argument),
+            figures(interaction),
         )
 
     @arbre.command(name="start", description="Lier votre compte MAINTiDOC")
@@ -225,7 +262,7 @@ def creer_arbre(
                 utilisateur, nom_photo(photo), contenu, question
             )
 
-        await repondre(interaction, produire)
+        await repondre(interaction, produire, figures(interaction))
 
     @arbre.command(name="approve", description="Approuver le brouillon affiché")
     async def approve(interaction: discord.Interaction):
@@ -268,6 +305,9 @@ class ClientMaintidoc(discord.Client):
             reponses = [ERREUR]
         for morceau in reponses:
             await message.channel.send(morceau)
+        if figures := self.service.prendre_figures(message.author.id):
+            legendes, fichiers = message_figures(figures)
+            await message.channel.send(legendes, files=fichiers)
 
 
 def main() -> None:
@@ -283,6 +323,7 @@ def main() -> None:
         canal="discord",
         textes=TEXTES_DISCORD,
         longueur_max=LONGUEUR_REPONSE,
+        avec_figures=True,
     )
     ClientMaintidoc(service).run(jeton)
 
