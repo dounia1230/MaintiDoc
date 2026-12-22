@@ -314,6 +314,56 @@ def test_recherche_procedure_pages_de_suite_et_bon_modele(bases, monkeypatch):
     assert len(resultat) <= 6
 
 
+@pytest.mark.parametrize(
+    "question, famille",
+    [
+        ("Comment fonctionne l'imprimante ?", "imprimante"),
+        ("Mon imprimante ne marche pas", "imprimante"),
+        ("La pompe Wilo ne marche pas", "pompe"),
+    ],
+)
+def test_famille_citee_limite_la_recherche_a_ses_manuels(bases, question, famille):
+    textes, _, etat, _ = bases
+    etat["version"] = "ancienne"
+    textes.ajouter(
+        [
+            noeud(
+                "Mode de fonctionnement normal : la pompe fonctionne. "
+                "Mise en marche, marche à sec interdite.",
+                page=p,
+                source="wilo.pdf",
+                famille="pompe",
+            )
+            for p in (76, 77, 78)
+        ]
+        # Les manuels Epson disent « produit » plutôt que « imprimante ».
+        + [
+            noeud(
+                "Notions de base concernant le produit : le produit ne marche pas, "
+                "il fonctionne après avoir appuyé sur la touche d'alimentation.",
+                page=12,
+                source="epson.pdf",
+                famille="imprimante",
+            ),
+            # Un guide de sécurité générale parle aussi de fonctionnement et de marche.
+            noeud(
+                "Mode de fonctionnement maintenance : empêcher toute mise en marche.",
+                page=5,
+                source="inrs.pdf",
+                famille="transverse",
+            ),
+        ]
+    )
+    resultat = rechercher_passages(textes, question, question, TECHNICIEN)
+    assert resultat
+    familles = {
+        "wilo.pdf": "pompe",
+        "epson.pdf": "imprimante",
+        "inrs.pdf": "transverse",
+    }
+    assert {familles[d.metadata["source"]] for d in resultat} == {famille}
+
+
 def test_recherche_descriptions_et_tableaux_interrogeables(bases):
     textes, _, etat, _ = bases
     etat["version"] = "ancienne"

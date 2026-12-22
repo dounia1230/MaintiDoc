@@ -27,13 +27,33 @@ MOTS_VIDES = set(
 )
 
 
-@lru_cache(maxsize=4096)
-def mots(texte):
-    texte = "".join(
+# Mots qui désignent une famille d'équipements (colonne famille du manifeste). Ces
+# mots ne servent pas au classement BM25, mais ils limitent la recherche aux manuels
+# de la famille. Les guides transverses (sécurité générale) en sont écartés : ils
+# parlent aussi de « fonctionnement » et de « mise en marche ».
+MOTS_FAMILLE = {
+    "imprimante": {"imprimante", "imprimantes", "epson", "ecotank"},
+    "pompe": {"pompe", "pompes", "wilo", "ksb"},
+}
+
+
+def sans_accents(texte: str) -> str:
+    return "".join(
         lettre
         for lettre in unicodedata.normalize("NFD", texte.lower())
         if not unicodedata.combining(lettre)
     )
+
+
+def familles_citees(question: str) -> set[str]:
+    """Familles d'équipements nommées dans la question (imprimante, pompe…)."""
+    termes = set(re.findall(r"[a-z0-9]+", sans_accents(question)))
+    return {famille for famille, cles in MOTS_FAMILLE.items() if termes & cles}
+
+
+@lru_cache(maxsize=4096)
+def mots(texte):
+    texte = sans_accents(texte)
     texte = re.sub(r"(?<=\w)-(?=\w)", "", texte)
     texte = re.sub(r"\b([a-z]+) (\d+)\b", r"\1\2", texte)
     termes = [
@@ -108,6 +128,15 @@ def rechercher_passages(base, question, reformulation="", droits=None):
         documents = [doc for doc in documents if doc.metadata["source"] in sources]
         # Le modèle sert à choisir le manuel, pas à privilégier sa page de couverture.
         requete.difference_update(mots(" ".join(sources)))
+    elif familles := familles_citees(question):
+        # Sans modèle nommé, une famille citée (« imprimante ») écarte les manuels des
+        # autres familles, où « fonctionne » ou « marche » reviennent souvent.
+        de_la_famille = [
+            doc for doc in documents if doc.metadata.get("famille") in familles
+        ]
+        if de_la_famille:
+            documents = de_la_famille
+            sources = {doc.metadata["source"] for doc in documents}
     vecteur = embeddings().get_query_embedding(question)
     termes = [Counter(mots(doc.page_content)) for doc in documents]
     titres = [
