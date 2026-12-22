@@ -169,7 +169,7 @@ Les partitions sont stables (empreinte du passage) ; les quasi-doublons restent 
 - `uv run pytest -q` : environ 495 tests, sans Ollama ni serveur Qdrant (modèles simulés, Qdrant en mémoire).
 - `RUN_QDRANT_TESTS=1` : tests sur un serveur Qdrant ; `RUN_MODEL_TESTS=1` : parcours réel avec les modèles.
 - `python -m maintidoc.evaluation.banc` : 158 scénarios de bout en bout ; rapport de latence, de citations vérifiables, de sécurité et de ressources.
-- Conventions de test : remplacer un collaborateur sur le module qui l'importe, rediriger les fichiers avec `monkeypatch.setattr(config, "DATA", tmp_path)` ; voir `CLAUDE.md`.
+- Pour isoler un test, remplacez le collaborateur sur le module qui l'importe et redirigez les fichiers avec `monkeypatch.setattr(config, "DATA", tmp_path)`.
 
 ## 9. Étendre le prototype
 
