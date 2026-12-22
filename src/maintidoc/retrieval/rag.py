@@ -24,8 +24,10 @@ from maintidoc.retrieval.retriever import (
 )
 from maintidoc.retrieval.vector_store import base_documentaire, base_figures, etat_index
 
-# Similarité CLIP image-image : seuils de départ, à calibrer sur des photos réelles.
-SEUIL_PHOTO = 0.6
+# Similarité CLIP image-image, à calibrer sur des photos réelles. Observé : une
+# figure de manuel recadrée, tournée et recompressée retrouve sa figure vers 0,83-0,85,
+# une page de texte sans figure correspondante plafonne vers 0,60-0,64 (bruit).
+SEUIL_PHOTO = 0.75
 MARGE_PHOTO = 0.02
 SANS_PASSAGE = (
     "Les manuels accessibles à votre compte ne contiennent aucun passage sur cette "
@@ -107,14 +109,23 @@ async def repondre_documentation(
         # La description de la photo complète la requête du modèle.
         reformulation = f"{requete} {description}".strip() if description else requete
         documents = rechercher_passages(base, question, reformulation, droits)
+        ressemblantes = []
         if photo:
             trouvees = figures.proches(
                 encoder_images([photo])[0], nombre=2, droits=droits
             )
             ambiguites.append(photo_ambigue(trouvees))
-            documents += trouvees
+            # Une figure sous le seuil n'est pas un indice : le modèle la prendrait
+            # pour l'objet photographié.
+            ressemblantes = [
+                f
+                for f in trouvees
+                if f.metadata.get("score") is None or f.metadata["score"] >= SEUIL_PHOTO
+            ]
+        if ressemblantes:
+            documents += ressemblantes
         else:
-            # Sans photo, les illustrations doivent appartenir aux pages retenues.
+            # Sans photo ressemblante, les illustrations viennent des pages retenues.
             illustrations = figures_des_pages(figures, documents)
             if not illustrations and documents:
                 # À défaut, recherche texte → image (CLIP multilingue), limitée aux

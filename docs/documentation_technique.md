@@ -181,7 +181,7 @@ Les partitions sont stables (empreinte du passage) ; les quasi-doublons restent 
 ## 10. Limites connues
 
 - Les réponses viennent d'un modèle de 4 milliards de paramètres. Elles peuvent être incomplètes ou mal formulées : la citation de la page permet de vérifier.
-- Les seuils de similarité photo (0,6 et marge 0,02) ne sont pas calibrés sur de vraies photos.
+- Les seuils de similarité photo (0,75 et marge 0,02) ne sont pas calibrés sur de vraies photos. Observé sur quelques essais : une figure de manuel recadrée et recompressée retrouve sa figure vers 0,83-0,85, une page de texte sans figure correspondante reste vers 0,60-0,64. Sous le seuil, les figures retrouvées par CLIP ne sont pas transmises au modèle.
 - Pas de mémoire de conversation : chaque question est indépendante.
 - Le jeu d'adaptation n'est pas encore vérifié : le reranker adapté et la comparaison des métriques (L2.4, L2.5) restent à produire.
 - Les limites d'appels et l'état des brouillons sont en mémoire : un redémarrage de l'API les efface.

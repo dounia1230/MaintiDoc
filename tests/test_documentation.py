@@ -911,6 +911,49 @@ def test_photo_ambigue_ou_peu_ressemblante(
         assert resultat["incertitude"]
 
 
+def test_photo_sans_figure_ressemblante_n_apporte_pas_ces_figures(
+    bases, monkeypatch, tmp_path
+):
+    textes, images, etat, _ = bases
+    etat["version"] = "ancienne"
+    textes.ajouter([noeud("Minuterie d'extinction : Paramètres.", page=20)])
+    photo_de_test(tmp_path)
+    # Scores CLIP observés pour la photo d'une page de texte d'un manuel Epson face
+    # aux tableaux des manuels de pompes : du bruit, pas une ressemblance.
+    trouvees = [
+        Document(
+            page_content="Tableau des pannes d'une pompe (marque Wilo visible).",
+            metadata={
+                "source": "wilo.pdf",
+                "page": 20,
+                "type": "figure",
+                "image": "wilo.png",
+                "score": score,
+            },
+        )
+        for score in (0.64, 0.63)
+    ]
+
+    def proches(vecteur, nombre=6, sources=None, droits=None):
+        # Comme l'index réel, le filtre sources écarte les autres manuels.
+        return [f for f in trouvees if not sources or f.metadata["source"] in sources]
+
+    monkeypatch.setattr(images, "proches", proches)
+    contenus = []
+    monkeypatch.setattr(rag, "modele", lambda: None)
+    monkeypatch.setattr(rag, "create_agent", agent_qui_note(contenus))
+    resultat = asyncio.run(
+        rag.repondre_documentation(
+            "Cette photo parle de quoi ?", "photo", droits=TECHNICIEN
+        )
+    )
+    _, contenu = contenus
+    # Une figure qui ne ressemble pas à la photo n'est pas un indice pour le modèle.
+    assert "Wilo" not in contenu
+    assert all(source["source"] != "wilo.pdf" for source in resultat["sources"])
+    assert "plaque signalétique" in resultat["clarification"]
+
+
 def test_mcp_transmet_incertitude_et_clarification(monkeypatch):
     async def resultat_rag(question, photo_reference, droits):
         return {
